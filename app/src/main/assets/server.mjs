@@ -109,9 +109,7 @@ const quarantined = new Map();
 const quarantineDuration = 12 * 60 * 60 * 1000;
 let activeJobs = 0;
 let activeProbes = 0;
-let startedInBatch = 0;
 const probeBatchSize = 4;
-const probeBatchPause = 100;
 const probeWaiters = new Set();
 const pendingCleanup = new Set();
 const hlsReaders = new Map();
@@ -368,31 +366,33 @@ async function resolveMedia(source, signal) {
   throw new Error('Limite de redirecionamentos');
 }
 
-async function probe(stream, signal) {
-  while (startedInBatch >= probeBatchSize) {
-    await new Promise((resolve, reject) => {
-      const wake = () => { signal.removeEventListener('abort', stop); resolve(); };
-      const stop = () => { probeWaiters.delete(wake); reject(signal.reason); };
-      signal.throwIfAborted();
-      probeWaiters.add(wake);
-      signal.addEventListener('abort', stop, { once: true });
-    });
-  }
-  signal.throwIfAborted();
+function acquireProbeSlot(signal) {
+  if (activeProbes < probeBatchSize) { activeProbes++; return Promise.resolve(); }
+  return new Promise((resolve, reject) => {
+    const wake = () => { signal?.removeEventListener('abort', stop); resolve(); };
+    const stop = () => { probeWaiters.delete(wake); reject(signal.reason); };
+    probeWaiters.add(wake);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+}
+
+function releaseProbeSlot() {
+  activeProbes--;
+  const next = probeWaiters.values().next().value;
+  if (!next) return;
+  probeWaiters.delete(next);
   activeProbes++;
-  startedInBatch++;
+  next();
+}
+
+async function probe(stream, signal, probeLimit) {
+  signal?.throwIfAborted();
+  await acquireProbeSlot(signal);
   try {
-    return await inspectMedia(stream, signal);
+    signal?.throwIfAborted();
+    return await inspectMedia(stream, signal, probeLimit);
   } finally {
-    activeProbes--;
-    if (activeProbes === 0) {
-      startedInBatch = probeBatchSize;
-      setTimeout(() => {
-        startedInBatch = 0;
-        for (const wake of probeWaiters) wake();
-        probeWaiters.clear();
-      }, probeBatchPause).unref();
-    }
+    releaseProbeSlot();
   }
 }
 
@@ -465,7 +465,7 @@ function audioReserve(stream, release, url) {
   return !pendingDownload(stream, release) && !stream.infoHash && !debridOrDownload(url);
 }
 
-async function inspectMedia(stream, signal) {
+async function inspectMedia(stream, signal, probeLimit) {
   signal?.throwIfAborted();
   const key = probeCacheKey(stream);
   const cached = probeCache.get(key);
@@ -482,9 +482,11 @@ async function inspectMedia(stream, signal) {
     throw new Error('redirecionamento: ' + failureReason(error));
   }
   try {
+    const probeTimeout = probeLimit || (Math.max(stream.size || 0, media.httpSize || 0) >= 8e9 ? 20000 : 15000);
+    const probeSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(probeTimeout)]) : AbortSignal.timeout(probeTimeout);
     const { stdout } = await exec(ffprobe, ['-v', 'error', ...inputOptions(2000000, 2000000), ...tlsInputOptions(media.url), ...ffHeaders(media.headers),
     '-show_format', '-show_streams', '-of', 'json', media.url],
-  { signal, timeout: Math.max(stream.size || 0, media.httpSize || 0) >= 8e9 ? 20000 : 15000, maxBuffer: 1024 * 1024, windowsHide: true });
+  { signal: probeSignal, timeout: probeTimeout, maxBuffer: 1024 * 1024, windowsHide: true });
     const data = JSON.parse(stdout);
     const probedSize = positiveSize(data.format?.size);
     const isPlaylist = data.format?.format_name === 'hls';
@@ -972,7 +974,10 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
       pump();
     }, { once: true });
     function pump() {
-      if (settled || active) return;
+      if (settled) return;
+      // Com pares suficientes ja sondados, para de abrir sondagens novas e deixa o lote drenar.
+      if (active && upstreamCount === settings.addons.length &&
+          rank(verified, settings.language, type).length >= 3) return;
       const direct = queues.filter(queue => queue.role !== 'proxy');
       const awaitingLibrary = queues.some(queue => queue.role === 'proxy' && !queue.loaded);
       const largeBatchLimit = awaitingLibrary ? largeLimit - 2 : largeLimit;
@@ -996,7 +1001,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
       const library = priority.filter(({ stream }) => stream.libraryPriority);
       const heavyCandidates = readyCandidates.filter(({ stream }) => heavyVideo(stream));
       if (!candidates.length) {
-        if (upstreamCount === settings.addons.length) finish();
+        if (!active && upstreamCount === settings.addons.length) finish();
         return;
       }
       const audio = readyCandidates.find(({ stream }) => stream.preferredAudio);
@@ -1016,9 +1021,13 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
       const ordered = new Set([uncheckedSource, reserveAudio, cachedAudio[0] || direct4K, ...cachedAudio, ...library, ...priority, audio, fastFullHD, direct4K, fullHD, video, ...heavyCandidates, ...readyCandidates]
         .filter(Boolean));
       const batch = [];
-      const slots = awaitingAudio || awaitingVideo ? 1 : probeBatchSize;
+      // Lote reduzido so na primeira sonda: manter 1 vaga enquanto um addon carrega
+      // serializava todas as sondagens e o prazo vencia sem nenhum par.
+      const slots = (awaitingAudio || awaitingVideo) && !active && !verified.length ? 1 : probeBatchSize;
+      const room = slots - active;
+      if (room <= 0) return;
       for (const candidate of ordered) {
-        if (batch.length >= slots) break;
+        if (batch.length >= room) break;
         if (!budgetAvailable(candidate.stream, largeBatchLimit) && candidate.queue.probed) continue;
         candidate.queue.probed = true;
         if (heavyFullHD(candidate.stream)) heavyFullHDStarted++;
@@ -1033,10 +1042,13 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
       for (const { queue, stream } of batch) {
         queue.pending.splice(queue.pending.indexOf(stream), 1);
         active++;
-        probe(stream, controller.signal)
+        probe(stream, controller.signal, 10000)
           .then(result => {
             if (settled) return;
             verified.push(result);
+            console.log('[sonda] %s %s addon=%s mídia=%s ref=%s ok=%ss faixas=%d', type, id, queue.host,
+              new URL(stream.url).hostname, createHash('sha256').update(stream.url).digest('hex').slice(0, 12),
+              result.duration ? result.duration.toFixed(1) : '?', result.tracks.length);
           }, error => {
             if (settled) return;
             const reason = error.message;
