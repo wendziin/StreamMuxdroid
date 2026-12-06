@@ -2097,6 +2097,11 @@ function visiblePairs(pairs, profile) {
   });
 }
 
+function profileFallbackPairs(pairs, profile) {
+  if (!profile || profile.mode === 'default') return [];
+  return visiblePairs(pairs, { mode: 'default', maxGB: profile.maxGB });
+}
+
 function televisionStream(option, origin, type, id) {
   const { pair, tier } = option;
   const quality = tier === 2160 ? '4K' : tier + 'p';
@@ -2384,7 +2389,17 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { streams: [] });
       }
       const origin = isLocal(req) ? 'http://127.0.0.1:' + port : req.headers.host === new URL(lanOrigin).host ? lanOrigin : publicOrigin;
-      const response = { streams: streamOptions(visiblePairs(pairs.filter(pair => audioPriority(pair.audio.track, selectedAudioMode(config)) > 0), config.profile))
+      const eligible = pairs.filter(pair => audioPriority(pair.audio.track, selectedAudioMode(config)) > 0);
+      let visible = visiblePairs(eligible, config.profile);
+      if (!visible.length && eligible.length) {
+        const relaxed = profileFallbackPairs(eligible, config.profile);
+        if (relaxed.length) {
+          console.log('[stream] %s: perfil %s sem opções elegíveis; devolvendo %d pares fora do perfil',
+            identifier, config.profile.mode, relaxed.length);
+          visible = relaxed;
+        }
+      }
+      const response = { streams: streamOptions(visible)
         .map(option => televisionStream(option, origin, type, id)) };
       if (!response.streams.length) {
         console.log('[stream] %s: %d pares verificados, nenhum elegível para as vagas do perfil', identifier, pairs.length);
