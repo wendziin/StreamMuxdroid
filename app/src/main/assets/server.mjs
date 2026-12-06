@@ -1472,6 +1472,8 @@ async function measurePairSync(video, audio, reference, duration) {
   const audioDuration = Number(audio.track?.duration ?? audio.source?.duration);
   const baseDurationFallback = Number.isFinite(audioDuration) && audioDuration > 0
     ? audioDuration - duration : 0;
+  let durationFallback = Number.isFinite(audioDuration) && audioDuration > 0
+    ? Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, baseDurationFallback - 0.7)) : 0;
   try {
     const [original, dub] = await Promise.all([resolveMedia(video.source, signal),
       video.source === audio.source ? undefined : resolveMedia(audio.source, signal)]);
@@ -1494,7 +1496,7 @@ async function measurePairSync(video, audio, reference, duration) {
     } catch (e) {
       console.log('[sync-onset] %s/%s ref=%d falhou (%s) -> correcao empirica %ss', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, e?.message || e, onsetCorrection.toFixed(1));
     }
-    const durationFallback = Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, baseDurationFallback + onsetCorrection));
+    durationFallback = Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, baseDurationFallback + onsetCorrection));
     const samples = await Promise.all([0.10, 0.25, 0.45, 0.65, 0.80].map(async fraction => {
       try {
         const start = Math.min(duration - syncSampleSeconds, Math.max(0, duration * fraction - syncSampleSeconds / 2));
