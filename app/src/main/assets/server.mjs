@@ -732,6 +732,11 @@ function compatibleSeries(video, audio) {
   return true;
 }
 
+function durationTolerance(seconds) {
+  // Áudio e vídeo de releases diferentes variam de alguns segundos a ~0,3% da duração.
+  return Math.min(20, Math.max(8, seconds * 0.003));
+}
+
 function rank(sources, language, type) {
   const videos = sources.filter(source => source.cachedDebridVideo ?? !source.audioReserve).flatMap(source => source.tracks.filter(track =>
     track.codec_type === 'video' && !track.disposition?.attached_pic &&
@@ -753,7 +758,7 @@ function rank(sources, language, type) {
   };
   return videos.flatMap(video => audios.map(audio => ({
     video, audio, duration: duration(video), difference: Math.abs(duration(audio) - duration(video))
-  })).filter(pair => pair.duration > 0 && duration(pair.audio) > 0 && pair.difference <= 8 &&
+  })).filter(pair => pair.duration > 0 && duration(pair.audio) > 0 && pair.difference <= durationTolerance(pair.duration) &&
     compatibleFrameRates(pair.video, pair.audio) && (type !== 'series' || compatibleSeries(pair.video, pair.audio))))
     .sort((a, b) => Number(b.difference <= 1) - Number(a.difference <= 1) ||
       videoTier(b.video) - videoTier(a.video) ||
