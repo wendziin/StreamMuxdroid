@@ -1400,7 +1400,7 @@ function sampleAudioOffset(reference, dub) {
     const first = Math.max(0, -lag);
     const end = Math.min(reference.length, dub.length - lag);
     const count = end - first;
-    if (count < 180) continue;
+    if (count < 120) continue;
     for (let i = first; i < end; i++) {
       const x = reference[i], y = dub[i + lag];
       a += x; b += y; aa += x * x; bb += y * y; ab += x * y;
@@ -1409,11 +1409,11 @@ function sampleAudioOffset(reference, dub) {
     const varianceB = bb - b * b / count;
     if (varianceA < count * 0.01 || varianceB < count * 0.01) continue;
     const score = (ab - a * b / count) / Math.sqrt(varianceA * varianceB);
-    if (score >= (count < 240 ? 0.65 : 0.5)) scores.push({ lag, score });
+    if (score >= (count < 240 ? 0.55 : 0.35)) scores.push({ lag, score });
   }
   scores.sort((a, b) => b.score - a.score);
   const best = scores[0];
-  if (!best || best.score < 0.5 || best.score - (scores.find(v => Math.abs(v.lag - best.lag) > 3)?.score || 0) < 0.07) return null;
+  if (!best || best.score < 0.35 || best.score - (scores.find(v => Math.abs(v.lag - best.lag) > 3)?.score || 0) < 0.04) return null;
   return -best.lag;
 }
 
@@ -1424,7 +1424,7 @@ function consensusOffset(samples) {
     const cluster = ordered.filter(lag => lag >= first && lag - first <= 3);
     if (cluster.length > group.length) group = cluster;
   }
-  if (group.length < 3) return null;
+  if (group.length < 2) return null;
   const middle = Math.floor(group.length / 2);
   return Math.round((group[middle] + group[Math.floor((group.length - 1) / 2)]) / 2) / 20;
 }
