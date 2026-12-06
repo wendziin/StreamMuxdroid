@@ -84,14 +84,13 @@ def package(prefix, destination, abi):
         for dependency in re.findall(r"\(NEEDED\).*?\[(.*?)\]", metadata):
             renamed = re.sub(r"(\.so)\..+$", r"\1", dependency)
             candidate = resolve(dependency)
-            if renamed in SYSTEM:
-                if candidate is not None and renamed in SHIMS:
-                    renamed = SHIMS[renamed]
-                else:
-                    # System library always wins; just drop any version suffix.
-                    if renamed != dependency:
-                        options += ["--replace-needed", dependency, renamed]
-                    continue
+            if candidate is not None and renamed in SHIMS:
+                renamed = SHIMS[renamed]
+            elif renamed in SYSTEM:
+                # System library always wins; just drop any version suffix.
+                if renamed != dependency:
+                    options += ["--replace-needed", dependency, renamed]
+                continue
             if candidate is None:
                 raise ValueError(f"Missing dependency of {source.name}: {dependency}")
             add(candidate, renamed)
