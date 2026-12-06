@@ -101,7 +101,7 @@ const manifest = {
   resources: ['stream'], types: ['movie', 'series'], catalogs: [], idPrefixes: ['tt'],
   behaviorHints: { configurable: true, configurationRequired: false }
 };
-const streamTimeoutMs = 15000;
+const streamTimeoutMs = 25000;
 const formatList = 'matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,avi,flv,hls';
 const playback = new Map();
 const searches = new Map();
@@ -927,10 +927,26 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
   const deadline = AbortSignal.timeout(budget);
   const controller = new AbortController();
   const seen = new Set();
-  const queues = settings.addons.map(manifestURL => {
-    const host = new URL(manifestURL).hostname;
-    return { host, role: addonRole(host), pending: [], loaded: false, probed: false };
+  // Papel da fonte: escolha manual do painel (video/audio) ou heurística pelo host.
+  const manualRoles = new Map((settings.sources || [])
+    .filter(source => source && source.url && ['video', 'audio'].includes(source.role))
+    .map(source => [manifestURL(source.url), source.role]));
+  const queues = settings.addons.map(manifest => {
+    const host = new URL(manifest).hostname;
+    const role = manualRoles.get(manifestURL(manifest)) || addonRole(host);
+    return { host, role, pending: [], loaded: false, probed: false };
   });
+  const groupOf = role => role === 'audio' ? 'audio'
+    : ['video', 'torrentio', 'comet'].includes(role) ? 'video' : 'other';
+  // Fallback: um grupo vazio (configuração manual incompleta) não pode deixar o pareamento sem candidatos.
+  if (queues.some(queue => groupOf(queue.role) === 'audio') && queues.every(queue => groupOf(queue.role) !== 'video')) {
+    console.warn('[fontes] nenhuma fonte de vídeo: usando detecção automática para completar o grupo');
+    for (const queue of queues) queue.role = addonRole(queue.host);
+  } else if (queues.some(queue => groupOf(queue.role) === 'video') && queues.every(queue => groupOf(queue.role) !== 'audio')) {
+    console.warn('[fontes] nenhuma fonte de áudio: usando detecção automática para completar o grupo');
+    for (const queue of queues) queue.role = addonRole(queue.host);
+  }
+  console.log('[fontes] papéis: %s', queues.map(queue => queue.host + '=' + queue.role + '(' + groupOf(queue.role) + ')').join(', '));
   const verified = [];
   let active = 0;
   let received = 0;
@@ -981,8 +997,8 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
       const audio = readyCandidates.find(({ stream }) => stream.preferredAudio);
       const video = heavyCandidates.find(({ stream }) => stream !== audio?.stream) ||
         readyCandidates.find(({ stream }) => stream.preferredVideo && stream !== audio?.stream);
-      const awaitingAudio = !audio && direct.some(queue => !queue.loaded && ['fenix', 'torrentio'].includes(queue.role));
-      const awaitingVideo = !video && direct.some(queue => !queue.loaded && ['comet', 'torrentio'].includes(queue.role));
+      const awaitingAudio = !audio && direct.some(queue => !queue.loaded && ['audio', 'fenix', 'torrentio'].includes(queue.role));
+      const awaitingVideo = !video && direct.some(queue => !queue.loaded && ['video', 'comet', 'torrentio'].includes(queue.role));
       const direct4K = readyCandidates.find(({ stream }) => stream.directVideo && stream.resolutionHint === 2160);
       const fullHD = readyCandidates.find(({ stream }) => heavyFullHD(stream)) ||
         readyCandidates.find(({ stream }) => stream.resolutionHint === 1080);
@@ -1102,9 +1118,9 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
                 libraryPriority: queue.role === 'proxy' && torBoxLibrary(release),
                 cachePriority: torBoxLibrary(release) ? 2 : Number(immediateCacheLabel(release)),
                 infoHash: typeof stream.infoHash === 'string' ? stream.infoHash.trim().toLowerCase() : '',
-                preferredAudio: reserve || queue.role === 'fenix' || portugueseHint.test(release) || dubbedAudioHint.test(release),
-                directVideo: ['torrentio', 'comet'].includes(queue.role) && addonRole(new URL(url).hostname) !== 'proxy',
-                preferredVideo: (queue.role === 'torrentio' || queue.role === 'comet') &&
+                preferredAudio: reserve || queue.role === 'audio' || queue.role === 'fenix' || portugueseHint.test(release) || dubbedAudioHint.test(release),
+                directVideo: ['video', 'torrentio', 'comet'].includes(queue.role) && addonRole(new URL(url).hostname) !== 'proxy',
+                preferredVideo: ['video', 'torrentio', 'comet'].includes(queue.role) &&
                   resolutionHint(label + ' ' + filename) >= 1080 });
             } catch { /* Invalid stream URL. */ }
           }
@@ -1130,8 +1146,8 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
           const library = primary.filter(stream => stream.libraryPriority);
           const addonAudio = [...reserves, ...preferredAudio].sort(audioFirst)[0];
           queue.pending = [...new Set([addonAudio, preferredAudio[0], ...library, ...extraFullHD, ...immediate, ...limited, ...reserves].filter(Boolean))];
-          console.log('[addon] %s HTTP 200: %d resultados, %d URLs novas, %d selecionadas, %d ms',
-            url.hostname, streams.length, batch.length, queue.pending.length, Date.now() - addonStarted);
+          console.log('[addon] %s [%s] HTTP 200: %d resultados, %d URLs novas, %d selecionadas, %d ms',
+            url.hostname, queue.role, streams.length, batch.length, queue.pending.length, Date.now() - addonStarted);
         })
         .catch(error => {
           logAddonError(url.hostname, 'consulta ou seleção', error);
@@ -1154,6 +1170,10 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
       pairs = rank([...verified, ...audio], settings.language, type);
       onProgress?.(pairs);
     }
+  }
+  const groupByHost = new Map(queues.map(queue => [queue.host, groupOf(queue.role)]));
+  if (pairs.length && !verified.some(source => groupByHost.get(source.addonHost) === 'audio')) {
+    console.warn('[fontes] grupo de áudio sem resultado: pares montados com as fontes de vídeo (fallback)');
   }
   console.log('[busca] %s %s: %d resultados, %d sem cache confirmado, %d sondados, %d pendentes ao encerrar, %d pares, %d ms; falhas: %s',
     type, id, received, rejectedCache, verified.length, active, pairs.length, Date.now() - started,
@@ -2043,7 +2063,8 @@ function readConfiguration(input) {
       const previous = config.sources?.find(row => row.id === id && row.url === url);
       const offset = source.audioOffsetSec ?? previous?.audioOffsetSec ?? 0;
       if (!Number.isFinite(offset) || Math.abs(offset) > 2) throw new Error('O ajuste de áudio da fonte deve estar entre -2 e +2 segundos.');
-      return { id, name: String(source.name || '').trim().slice(0, 100), url, enabled: source.enabled,
+      const role = ['video', 'audio'].includes(source.role) ? source.role : 'auto';
+      return { id, name: String(source.name || '').trim().slice(0, 100), url, enabled: source.enabled, role,
         audioOffsetSec: Math.round(offset * 1000) / 1000 };
     });
     const active = next.sources.filter(source => source.enabled && source.url).map(source => source.url);

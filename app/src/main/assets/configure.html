@@ -57,6 +57,7 @@ h3{font-size:16px;letter-spacing:-.015em}.hint{font-size:14px;color:var(--muted)
 .quick-guide li>span{display:grid;place-items:center;flex:0 0 20px;height:20px;border-radius:6px;background:#1b3552;color:#a8e7ff;font-weight:600}
 .section-head{justify-content:space-between;margin-bottom:9px}.source-grid,.fields,.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
 .source,.card{padding:15px;border:1px solid var(--line);border-radius:13px;background:var(--card);min-width:0}
+.source-group{grid-column:1/-1;display:flex;align-items:center;gap:8px;margin:4px 0 -3px;color:#8fb4d4;font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:700}.source-group::after{content:"";flex:1;height:1px;background:#24384f}
 .source{display:grid;gap:10px}.source:has(.switch:not(:checked)){background:#0e1624}
 .source-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .source-title{min-width:0;display:grid;gap:5px;justify-items:start}
@@ -185,6 +186,7 @@ function sourceLabel(row) {
   return [row.id, row.name, sourceHost(row.url)].join(' ');
 }
 function sourceRole(row) {
+  if (row.role === 'video' || row.role === 'audio') return row.role;
   const label = sourceLabel(row);
   if (/fenix|frost[\s._-]*stream|brasil[\s._-]*rd|iracema|pt[\s._-]*br|dublad/i.test(label)) return 'audio';
   if (/torrentio|comet|aiostreams|meteor|mediafusion|debrid|torbox|v[ií]deo|https?[\s._-]+v[ií]deo/i.test(label)) return 'video';
@@ -304,7 +306,12 @@ function sourceTag(tag, row) {
 function renderSources() {
   const host = el('sources');
   host.replaceChildren();
-  sources.forEach((row, index) => {
+  const group = { video: 0, audio: 1, unknown: 2 };
+  const groupLabels = { video: 'Addons de vídeo / debrid', audio: 'Addons de áudio (dublagem)', unknown: 'Tipo não identificado' };
+  let shownGroup;
+  [...sources].sort((a, b) => group[sourceRole(a)] - group[sourceRole(b)]).forEach((row, index) => {
+    const groupRole = sourceRole(row);
+    if (groupRole !== shownGroup) { shownGroup = groupRole; host.append(make('div', 'source-group', groupLabels[groupRole])); }
     const basic = defaults.some(item => item.id === row.id);
     const wrapper = make('article', 'source');
     const title = make('div', 'source-title');
@@ -426,10 +433,25 @@ function renderSources() {
     if (!basic) {
       const remove = make('button', 'button subtle remove', 'Remover');
       remove.type = 'button';
-      remove.addEventListener('click', () => { sources.splice(index, 1); renderSources(); rememberDraft(); });
+      remove.addEventListener('click', () => { sources.splice(sources.indexOf(row), 1); renderSources(); rememberDraft(); });
       foot.append(remove);
     }
     const options = make('details', 'source-options');
+    const roleLabel = make('label', '', 'Tipo desta fonte');
+    const role = make('select');
+    role.id = id + '-role';
+    roleLabel.htmlFor = role.id;
+    for (const [value, text] of [['auto', 'Automático (detectar)'], ['video', 'Vídeo / Debrid'], ['audio', 'Áudio (dublagem PT-BR)']]) {
+      const option = make('option', '', text);
+      option.value = value;
+      role.append(option);
+    }
+    role.value = ['video', 'audio'].includes(row.role) ? row.role : 'auto';
+    role.addEventListener('change', () => {
+      row.role = role.value === 'auto' ? undefined : role.value;
+      sourceTag(tag, row);
+      rememberDraft();
+    });
     const offsetLabel = make('label', '', 'Ajuste de áudio desta fonte (s)');
     const offset = make('input');
     offset.id = id + '-offset';
@@ -443,7 +465,7 @@ function renderSources() {
       row.audioOffsetSec = offset.value === '' ? 0 : offset.valueAsNumber;
       rememberDraft();
     });
-    options.append(make('summary', '', 'Opções de áudio'), offsetLabel, offset);
+    options.append(make('summary', '', 'Tipo e opções da fonte'), roleLabel, role, offsetLabel, offset);
     wrapper.append(head, url, foot, options);
     host.append(wrapper);
     paint();
