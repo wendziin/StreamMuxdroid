@@ -1,4 +1,6 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# Termux não tem /usr/bin/env; reexecuta em bash quando necessário.
+[ -n "$BASH_VERSION" ] || exec bash "$0" "$@"
 # Sincroniza este repositório com o repo base (upstream), publicando no origin.
 #
 #   ./scripts/sync-upstream.sh            # faz merge do que veio do base e envia
@@ -49,7 +51,10 @@ fi
 
 # --- estado local ---------------------------------------------------------
 if [[ -n "$(git status --porcelain)" ]]; then
-  die "há mudanças não commitadas; commite ou guarde antes de sincronizar"
+  if [[ $DRY_RUN -eq 0 ]]; then
+    die "há mudanças não commitadas; commite ou guarde antes de sincronizar"
+  fi
+  say "aviso: há mudanças não commitadas (ignorado no --dry-run)"
 fi
 
 say "buscando $BRANCH do base..."
