@@ -78,7 +78,7 @@ jobs:
             for elf in app/src/main/jniLibs/"$abi"/*.so; do
               grep -Fx "lib/$abi/${elf##*/}" "$RUNNER_TEMP/mux-apk-entries.txt"
             done
-            for system_lib in libandroid.so libmediandk.so libvulkan.so libcamera2ndk.so; do
+            for system_lib in libandroid.so libmediandk.so libvulkan.so libcamera2ndk.so liblzma.so libcrypto.so libssl.so; do
               if grep -Fxq "lib/$abi/$system_lib" "$RUNNER_TEMP/mux-apk-entries.txt"; then
                 echo "Biblioteca de sistema empacotada por engano: lib/$abi/$system_lib" >&2
                 exit 1

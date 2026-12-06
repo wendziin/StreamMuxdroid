@@ -23,6 +23,13 @@ SHIMS = {
     # The device libvulkan drags the whole graphics stack (libui, libbinder,
     # libunwindstack); keep the self-contained Termux loader instead.
     "libvulkan.so": "libtermux-vulkan.so",
+    # libavdevice now links libcamera2ndk, which pulls Android's runtime stack
+    # (libandroid_runtime, libhwui, libunwindstack). Those system libs must keep
+    # resolving against the device copies: Android's liblzma exports Xzs_* for
+    # libunwindstack and libcrypto/libssl are BoringSSL, not Termux's OpenSSL.
+    "liblzma.so": "libtermux-lzma.so",
+    "libcrypto.so": "libtermux-crypto.so",
+    "libssl.so": "libtermux-ssl.so",
 }
 
 
