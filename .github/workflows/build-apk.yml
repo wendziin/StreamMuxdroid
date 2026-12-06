@@ -78,6 +78,12 @@ jobs:
             for elf in app/src/main/jniLibs/"$abi"/*.so; do
               grep -Fx "lib/$abi/${elf##*/}" "$RUNNER_TEMP/mux-apk-entries.txt"
             done
+            for system_lib in libandroid.so libmediandk.so libvulkan.so libcamera2ndk.so; do
+              if grep -Fxq "lib/$abi/$system_lib" "$RUNNER_TEMP/mux-apk-entries.txt"; then
+                echo "Biblioteca de sistema empacotada por engano: lib/$abi/$system_lib" >&2
+                exit 1
+              fi
+            done
           done
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/mux-certs.txt"
           if [[ "$MUX_DISTRIBUTION" == preview ]]; then

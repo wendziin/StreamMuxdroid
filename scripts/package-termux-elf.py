@@ -12,6 +12,19 @@ SYSTEM = {
     "libEGL.so", "libGLESv2.so", "libGLESv3.so", "libcamera2ndk.so",
 }
 
+# Termux ships compatibility shims with the same names as Android system
+# libraries. The Termux binaries need them, but keeping the system name makes
+# them shadow the device copy for the whole process: the linker then binds
+# libhwui against the shim libmediandk, which lacks AMEDIAFORMAT_KEY_HEIGHT and
+# breaks ffmpeg/ffprobe with "cannot locate symbol".
+SHIMS = {
+    "libandroid.so": "libtermux-android.so",
+    "libmediandk.so": "libtermux-mediandk.so",
+    # The device libvulkan drags the whole graphics stack (libui, libbinder,
+    # libunwindstack); keep the self-contained Termux loader instead.
+    "libvulkan.so": "libtermux-vulkan.so",
+}
+
 
 def command(*args):
     return subprocess.check_output(args, text=True)
@@ -62,12 +75,18 @@ def package(prefix, destination, abi):
         if not executable:
             options += ["--set-soname", output]
         for dependency in re.findall(r"\(NEEDED\).*?\[(.*?)\]", metadata):
-            candidate = resolve(dependency)
-            if candidate is None:
-                if dependency not in SYSTEM:
-                    raise ValueError(f"Missing dependency of {source.name}: {dependency}")
-                continue
             renamed = re.sub(r"(\.so)\..+$", r"\1", dependency)
+            candidate = resolve(dependency)
+            if renamed in SYSTEM:
+                if candidate is not None and renamed in SHIMS:
+                    renamed = SHIMS[renamed]
+                else:
+                    # System library always wins; just drop any version suffix.
+                    if renamed != dependency:
+                        options += ["--replace-needed", dependency, renamed]
+                    continue
+            if candidate is None:
+                raise ValueError(f"Missing dependency of {source.name}: {dependency}")
             add(candidate, renamed)
             if renamed != dependency:
                 options += ["--replace-needed", dependency, renamed]
