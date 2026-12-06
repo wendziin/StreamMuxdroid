@@ -955,6 +955,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
   }
   console.log('[fontes] papéis: %s', queues.map(queue => queue.host + '=' + queue.role + '(' + groupOf(queue.role) + ')').join(', '));
   const verified = [];
+  let longestVerifiedDuration = 0;
   let active = 0;
   let received = 0;
   const failures = new Map();
@@ -984,6 +985,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
       const budgetAvailable = (stream, limit) => heavyFullHD(stream)
         ? heavyFullHDStarted < largeLimit : stream.audioReserve || !isLarge(stream) || largeStarted < limit;
       for (const queue of queues) queue.pending = queue.pending.filter(stream => !isQuarantined(stream.url) &&
+        !/\b(sample|trailer|teaser|preview|clip)\b/i.test(stream.release || stream.label || '') &&
         (!drainingHeavy || heavyFullHD(stream)) &&
         (!queue.probed || budgetAvailable(stream, largeLimit)));
       const available = direct.some(queue => queue.pending.some(stream => !stream.audioReserve) || !queue.loaded) ? direct : queues;
@@ -1045,6 +1047,19 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
         probe(stream, controller.signal, 10000)
           .then(result => {
             if (settled) return;
+            const resultDuration = Number(result?.duration);
+            // Descarta clipes/amostras curtas (ex.: trailers de 120 s) que nao podem
+            // parear com o filme: evita pares falsos e nao polui a lista verified.
+            const clipThreshold = longestVerifiedDuration >= 600
+              ? Math.max(120, longestVerifiedDuration * 0.2)
+              : 300;
+            if (Number.isFinite(resultDuration) && resultDuration > 0 && resultDuration < clipThreshold) {
+              console.log('[sonda] %s %s addon=%s mídia=%s ref=%s descartado (clipe curto, %ss)', type, id, queue.host,
+                new URL(stream.url).hostname, createHash('sha256').update(stream.url).digest('hex').slice(0, 12),
+                resultDuration.toFixed(1));
+              return;
+            }
+            if (Number.isFinite(resultDuration) && resultDuration > longestVerifiedDuration) longestVerifiedDuration = resultDuration;
             verified.push(result);
             console.log('[sonda] %s %s addon=%s mídia=%s ref=%s ok=%ss faixas=%d', type, id, queue.host,
               new URL(stream.url).hostname, createHash('sha256').update(stream.url).digest('hex').slice(0, 12),
