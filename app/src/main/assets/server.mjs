@@ -1328,7 +1328,7 @@ async function* readGrowingAudio(capture, signal) {
 const syncCachePath = join(dataDir, 'audio-sync-cache.json');
 const syncCache = new Map();
 const syncCacheLimit = 2000;
-const syncWindowMarker = 'wide-window-v5';
+const syncWindowMarker = 'wide-window-v6';
 const syncSampleSeconds = 25;
 const syncPcmRate = 8000;
 const syncAnalysisTimeoutMs = 8000;
@@ -1391,6 +1391,28 @@ function soundEnvelope(pcm) {
   return envelope;
 }
 
+function rawEnergyEnvelope(pcm) {
+  const frameBytes = syncPcmRate / 20 * 2;
+  const env = [];
+  for (let start = 0; start + frameBytes <= pcm.length; start += frameBytes) {
+    let energy = 0;
+    for (let i = start; i < start + frameBytes; i += 2) energy += pcm.readInt16LE(i) ** 2;
+    env.push(Math.log1p(energy / (frameBytes / 2)));
+  }
+  return env;
+}
+
+function firstSpeechOnsetSeconds(pcm) {
+  const env = rawEnergyEnvelope(pcm);
+  if (env.length < 4) return null;
+  const noise = env.slice(0, Math.min(5, env.length)).reduce((a, b) => a + b, 0) / Math.min(5, env.length);
+  const thr = noise + 2.0;
+  for (let i = 0; i < env.length - 1; i++) {
+    if (env[i] > thr && env[i + 1] > thr) return i / 20;
+  }
+  return null;
+}
+
 function sampleAudioOffset(reference, dub) {
   const minimumFrames = syncSampleSeconds * 20 - 10;
   if (reference.length < minimumFrames || dub.length < minimumFrames) return null;
@@ -1429,26 +1451,50 @@ function consensusOffset(samples) {
   return Math.round((group[middle] + group[Math.floor((group.length - 1) / 2)]) / 2) / 20;
 }
 
-async function syncPcm(media, track, start, signal) {
+async function syncPcmRaw(media, track, start, signal) {
   const { stdout } = await exec(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin',
     ...inputOptions(1000000, 1000000, 2000000), ...tlsInputOptions(media.url), ...ffHeaders(media.headers),
     '-ss', start.toFixed(3), '-i', media.url, '-map', '0:' + track.index,
     '-t', String(syncSampleSeconds), '-af', 'highpass=f=300,lowpass=f=3000,aresample=' + syncPcmRate,
     '-ac', '1', '-ar', String(syncPcmRate), '-f', 's16le', 'pipe:1'],
   { signal, encoding: 'buffer', maxBuffer: 512 * 1024, windowsHide: true });
-  return soundEnvelope(stdout);
+  return stdout;
+}
+
+async function syncPcm(media, track, start, signal) {
+  return soundEnvelope(await syncPcmRaw(media, track, start, signal));
 }
 
 async function measurePairSync(video, audio, reference, duration) {
   const signal = AbortSignal.timeout(syncAnalysisTimeoutMs);
-  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v1', probeCacheKey(video.source), reference.index,
+  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v2', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
   const audioDuration = Number(audio.track?.duration ?? audio.source?.duration);
-  const durationFallback = Number.isFinite(audioDuration) && audioDuration > 0
-    ? Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, audioDuration - duration - 0.7)) : 0;
+  const baseDurationFallback = Number.isFinite(audioDuration) && audioDuration > 0
+    ? audioDuration - duration : 0;
   try {
     const [original, dub] = await Promise.all([resolveMedia(video.source, signal),
       video.source === audio.source ? undefined : resolveMedia(audio.source, signal)]);
+    // Alinhamento por inicio de fala (onset): mede a diferenca de silencio inicial
+    // entre a faixa de referencia (idioma original) e a dublagem PT-BR.
+    let onsetCorrection = -0.7;
+    try {
+      const [refPcm, dubPcm] = await Promise.all([
+        syncPcmRaw(original, reference, 0, signal),
+        syncPcmRaw(dub || original, audio.track, 0, signal),
+      ]);
+      const refOnset = firstSpeechOnsetSeconds(refPcm);
+      const dubOnset = firstSpeechOnsetSeconds(dubPcm);
+      if (refOnset !== null && dubOnset !== null) {
+        onsetCorrection = dubOnset - refOnset;
+        console.log('[sync-onset] %s/%s ref=%d refOnset=%ss dubOnset=%ss correcao=%ss', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, refOnset.toFixed(2), dubOnset.toFixed(2), onsetCorrection.toFixed(2));
+      } else {
+        console.log('[sync-onset] %s/%s ref=%d onset indisponivel (ref=%s dub=%s) -> correcao empirica %ss', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, refOnset, dubOnset, onsetCorrection.toFixed(1));
+      }
+    } catch (e) {
+      console.log('[sync-onset] %s/%s ref=%d falhou (%s) -> correcao empirica %ss', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, e?.message || e, onsetCorrection.toFixed(1));
+    }
+    const durationFallback = Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, baseDurationFallback + onsetCorrection));
     const samples = await Promise.all([0.10, 0.25, 0.45, 0.65, 0.80].map(async fraction => {
       try {
         const start = Math.min(duration - syncSampleSeconds, Math.max(0, duration * fraction - syncSampleSeconds / 2));
@@ -1474,7 +1520,7 @@ function audioAdjustment(job, { video, audio, duration }) {
   const originals = originalAudioTracks(video, audio).filter(track => !track.disposition?.comment);
   const reference = originals.find(track => audioLanguage(track) !== audioLanguage(audio.track)) || originals[0];
   if (!reference) return Math.abs(durationFallback) > 2.5 ? durationFallback : 0;
-  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v1', probeCacheKey(video.source), reference.index,
+  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v2', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
   if (syncCache.has(key)) {
     const cached = syncCache.get(key);
