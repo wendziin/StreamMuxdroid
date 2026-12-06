@@ -1328,7 +1328,7 @@ async function* readGrowingAudio(capture, signal) {
 const syncCachePath = join(dataDir, 'audio-sync-cache.json');
 const syncCache = new Map();
 const syncCacheLimit = 2000;
-const syncWindowMarker = 'wide-window-v6';
+const syncWindowMarker = 'wide-window-v7';
 const syncSampleSeconds = 25;
 const syncPcmRate = 8000;
 const syncAnalysisTimeoutMs = 8000;
@@ -1467,7 +1467,7 @@ async function syncPcm(media, track, start, signal) {
 
 async function measurePairSync(video, audio, reference, duration) {
   const signal = AbortSignal.timeout(syncAnalysisTimeoutMs);
-  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v2', probeCacheKey(video.source), reference.index,
+  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v3', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
   const audioDuration = Number(audio.track?.duration ?? audio.source?.duration);
   const baseDurationFallback = Number.isFinite(audioDuration) && audioDuration > 0
@@ -1488,8 +1488,14 @@ async function measurePairSync(video, audio, reference, duration) {
       const refOnset = firstSpeechOnsetSeconds(refPcm);
       const dubOnset = firstSpeechOnsetSeconds(dubPcm);
       if (refOnset !== null && dubOnset !== null) {
-        onsetCorrection = dubOnset - refOnset;
-        console.log('[sync-onset] %s/%s ref=%d refOnset=%ss dubOnset=%ss correcao=%ss', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, refOnset.toFixed(2), dubOnset.toFixed(2), onsetCorrection.toFixed(2));
+        const candidate = dubOnset - refOnset;
+        if (Math.abs(candidate) <= 2.0) {
+          onsetCorrection = candidate;
+          console.log('[sync-onset] %s/%s ref=%d refOnset=%ss dubOnset=%ss correcao=%ss (usado)', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, refOnset.toFixed(2), dubOnset.toFixed(2), onsetCorrection.toFixed(2));
+        } else {
+          onsetCorrection = -0.7;
+          console.log('[sync-onset] %s/%s ref=%d refOnset=%ss dubOnset=%ss correcao=%ss descartada (>2s, intro?) -> empirico %ss', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, refOnset.toFixed(2), dubOnset.toFixed(2), candidate.toFixed(2), onsetCorrection.toFixed(1));
+        }
       } else {
         console.log('[sync-onset] %s/%s ref=%d onset indisponivel (ref=%s dub=%s) -> correcao empirica %ss', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, refOnset, dubOnset, onsetCorrection.toFixed(1));
       }
@@ -1522,7 +1528,7 @@ function audioAdjustment(job, { video, audio, duration }) {
   const originals = originalAudioTracks(video, audio).filter(track => !track.disposition?.comment);
   const reference = originals.find(track => audioLanguage(track) !== audioLanguage(audio.track)) || originals[0];
   if (!reference) return Math.abs(durationFallback) > 2.5 ? durationFallback : 0;
-  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v2', probeCacheKey(video.source), reference.index,
+  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v3', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
   if (syncCache.has(key)) {
     const cached = syncCache.get(key);
