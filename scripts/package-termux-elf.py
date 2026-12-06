@@ -9,7 +9,7 @@ from pathlib import Path
 SYSTEM = {
     "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so",
     "libz.so", "libOpenSLES.so", "libmediandk.so", "libvulkan.so",
-    "libEGL.so", "libGLESv2.so", "libGLESv3.so",
+    "libEGL.so", "libGLESv2.so", "libGLESv3.so", "libcamera2ndk.so",
 }
 
 
