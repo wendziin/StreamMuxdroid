@@ -1328,7 +1328,7 @@ async function* readGrowingAudio(capture, signal) {
 const syncCachePath = join(dataDir, 'audio-sync-cache.json');
 const syncCache = new Map();
 const syncCacheLimit = 2000;
-const syncWindowMarker = 'wide-window-v1';
+const syncWindowMarker = 'wide-window-v2';
 const syncSampleSeconds = 25;
 const syncPcmRate = 8000;
 const syncAnalysisTimeoutMs = 8000;
@@ -1440,6 +1440,9 @@ async function syncPcm(media, track, start, signal) {
 
 async function measurePairSync(video, audio, reference, duration) {
   const signal = AbortSignal.timeout(syncAnalysisTimeoutMs);
+  const audioDuration = Number(audio.track?.duration ?? audio.source?.duration);
+  const durationFallback = Number.isFinite(audioDuration) && audioDuration > 0
+    ? Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, audioDuration - duration)) : 0;
   try {
     const [original, dub] = await Promise.all([resolveMedia(video.source, signal),
       video.source === audio.source ? undefined : resolveMedia(audio.source, signal)]);
@@ -1451,20 +1454,29 @@ async function measurePairSync(video, audio, reference, duration) {
         return sampleAudioOffset(a, b);
       } catch { return null; }
     }));
-    return consensusOffset(samples);
-  } catch { return null; }
+    const consensus = consensusOffset(samples);
+    if (consensus !== null) return consensus;
+    return Math.abs(durationFallback) > 2.5 ? durationFallback : 0;
+  } catch { return Math.abs(durationFallback) > 2.5 ? durationFallback : 0; }
 }
 
 function audioAdjustment(job, { video, audio, duration }) {
   const manual = job.sourceOffsets.get(audio.source.addonManifest) || 0;
   if (manual || job.audioOffsetSeconds) return job.audioOffsetSeconds + manual;
+  const audioDuration = Number(audio.track?.duration ?? audio.source?.duration);
+  const durationFallback = Number.isFinite(audioDuration) && audioDuration > 0
+    ? Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, audioDuration - duration)) : 0;
   if (video.source === audio.source || !Number.isFinite(duration) || duration < syncSampleSeconds) return 0;
   const originals = originalAudioTracks(video, audio).filter(track => !track.disposition?.comment);
   const reference = originals.find(track => audioLanguage(track) !== audioLanguage(audio.track)) || originals[0];
-  if (!reference) return 0;
+  if (!reference) return Math.abs(durationFallback) > 2.5 ? durationFallback : 0;
   const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v1', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
-  if (syncCache.has(key)) return syncCache.get(key);
+  if (syncCache.has(key)) {
+    const cached = syncCache.get(key);
+    if (cached === 0 && Math.abs(durationFallback) > 2.5) syncCache.delete(key);
+    else return cached;
+  }
   job.syncOffsets ??= new Map();
   if (job.syncOffsets.has(key)) return job.syncOffsets.get(key);
   let result = syncInflight.get(key);
