@@ -1328,12 +1328,13 @@ async function* readGrowingAudio(capture, signal) {
 const syncCachePath = join(dataDir, 'audio-sync-cache.json');
 const syncCache = new Map();
 const syncCacheLimit = 2000;
-const syncWindowMarker = 'wide-window-v2';
+const syncWindowMarker = 'wide-window-v3';
 const syncSampleSeconds = 25;
 const syncPcmRate = 8000;
 const syncAnalysisTimeoutMs = 8000;
 const syncMaxLag = 300;
 const syncInflight = new Map();
+const syncMeasured = new Set();
 let syncCacheWrite = Promise.resolve();
 let syncAnalysisTail = Promise.resolve();
 
@@ -1440,6 +1441,8 @@ async function syncPcm(media, track, start, signal) {
 
 async function measurePairSync(video, audio, reference, duration) {
   const signal = AbortSignal.timeout(syncAnalysisTimeoutMs);
+  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v1', probeCacheKey(video.source), reference.index,
+    probeCacheKey(audio.source), audio.track.index])).digest('hex');
   const audioDuration = Number(audio.track?.duration ?? audio.source?.duration);
   const durationFallback = Number.isFinite(audioDuration) && audioDuration > 0
     ? Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, audioDuration - duration)) : 0;
@@ -1455,7 +1458,8 @@ async function measurePairSync(video, audio, reference, duration) {
       } catch { return null; }
     }));
     const consensus = consensusOffset(samples);
-    if (consensus !== null) return consensus;
+    if (consensus !== null) { syncMeasured.add(key); console.log('[sync] %s/%s ref=%d medido=%ss (fallback seria %ss)', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, consensus, durationFallback.toFixed(1)); return consensus; }
+    console.log('[sync] %s/%s ref=%d sem consenso -> fallback=%ss', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, durationFallback.toFixed(1));
     return Math.abs(durationFallback) > 2.5 ? durationFallback : 0;
   } catch { return Math.abs(durationFallback) > 2.5 ? durationFallback : 0; }
 }
@@ -1483,9 +1487,11 @@ function audioAdjustment(job, { video, audio, duration }) {
   if (!result) {
     result = syncAnalysisTail.then(() => job.controller.signal.aborted ? null : measurePairSync(video, audio, reference, duration)).then(offset => {
       if (offset === null) return 0;
-      syncCache.set(key, offset);
-      if (syncCache.size > syncCacheLimit) syncCache.delete(syncCache.keys().next().value);
-      persistSyncCache();
+      if (syncMeasured.has(key)) {
+        syncCache.set(key, offset);
+        if (syncCache.size > syncCacheLimit) syncCache.delete(syncCache.keys().next().value);
+        persistSyncCache();
+      }
       return offset;
     }).finally(() => {
       syncInflight.delete(key);
@@ -1557,6 +1563,8 @@ async function mux(job, combination, generation) {
   let offset = requestedOffset;
   const initial = !job.ready;
   const adjustment = await audioAdjustment(job, combination);
+  console.log('[play] %s/%s fonte %d adjustment=%ss (video=%ss audio=%ss)', job.type, job.id, generation + 1,
+    Number(adjustment).toFixed(2), Number(duration).toFixed(1), Number(audio.track?.duration ?? audio.source?.duration).toFixed(1));
   const originals = job.audioMode !== 'all' ? [] : originalAudioTracks(video, audio);
   const renditions = audioRenditions(originals, audio.track);
   if (!initial && JSON.stringify(job.renditions) !== JSON.stringify(renditions)) return false;
