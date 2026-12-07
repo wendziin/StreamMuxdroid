@@ -1413,6 +1413,34 @@ function firstSpeechOnsetSeconds(pcm) {
   return null;
 }
 
+function globalAudioOffset(refPcm, dubPcm) {
+  const refEnv = rawEnergyEnvelope(refPcm);
+  const dubEnv = rawEnergyEnvelope(dubPcm);
+  if (refEnv.length < 100 || dubEnv.length < 100) return null;
+  const maxLag = Math.min(1200, Math.floor(Math.min(refEnv.length, dubEnv.length) / 2));
+  let best = { lag: 0, score: -1 };
+  let second = { lag: 0, score: -1 };
+  for (let lag = -maxLag; lag <= maxLag; lag++) {
+    let a = 0, b = 0, aa = 0, bb = 0, ab = 0, n = 0;
+    const first = Math.max(0, -lag);
+    const end = Math.min(refEnv.length, dubEnv.length - lag);
+    for (let i = first; i < end; i++) {
+      const x = refEnv[i], y = dubEnv[i + lag];
+      a += x; b += y; aa += x * x; bb += y * y; ab += x * y; n++;
+    }
+    if (n < 100) continue;
+    const varA = aa - a * a / n;
+    const varB = bb - b * b / n;
+    if (varA < 1e-6 || varB < 1e-6) continue;
+    const score = (ab - a * b / n) / Math.sqrt(varA * varB);
+    if (score > best.score) { second = best; best = { lag, score }; }
+    else if (score > second.score) second = { lag, score };
+  }
+  if (best.score < 0.12) return null;
+  if (best.score - second.score < 0.03) return null;
+  return { lagSeconds: -best.lag / 20, score: best.score, secondScore: second.score, bestLag: best.lag };
+}
+
 function sampleAudioOffset(reference, dub) {
   const minimumFrames = syncSampleSeconds * 20 - 10;
   if (reference.length < minimumFrames || dub.length < minimumFrames) return null;
@@ -1467,7 +1495,7 @@ async function syncPcm(media, track, start, signal) {
 
 async function measurePairSync(video, audio, reference, duration) {
   const signal = AbortSignal.timeout(syncAnalysisTimeoutMs);
-  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v4', probeCacheKey(video.source), reference.index,
+  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-global-v1', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
   const audioDuration = Number(audio.track?.duration ?? audio.source?.duration);
   const baseDurationFallback = Number.isFinite(audioDuration) && audioDuration > 0
@@ -1479,6 +1507,24 @@ async function measurePairSync(video, audio, reference, duration) {
   try {
     const [original, dub] = await Promise.all([resolveMedia(video.source, signal),
       video.source === audio.source ? undefined : resolveMedia(audio.source, signal)]);
+    // Correlacao global de envelopes de energia (primeiros 30s) para estimar o
+    // deslocamento real entre a faixa de referencia e a dublagem.
+    let globalResult = null;
+    try {
+      const globalSignal = AbortSignal.timeout(30000);
+      const [gRefPcm, gDubPcm] = await Promise.all([
+        syncPcmRaw(original, reference, 0, globalSignal, 30),
+        syncPcmRaw(dub || original, audio.track, 0, globalSignal, 30),
+      ]);
+      globalResult = globalAudioOffset(gRefPcm, gDubPcm);
+      if (globalResult) {
+        console.log('[sync-global] %s/%s ref=%d lag=%ss score=%s (2nd=%s)', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, globalResult.lagSeconds.toFixed(2), globalResult.score.toFixed(3), globalResult.secondScore.toFixed(3));
+      } else {
+        console.log('[sync-global] %s/%s ref=%d sem correlacao confiavel', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index);
+      }
+    } catch (e) {
+      console.log('[sync-global] %s/%s ref=%d falhou (%s)', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, e?.message || e);
+    }
     // Alinhamento por inicio de fala (onset): mede a diferenca de silencio inicial
     // entre a faixa de referencia (idioma original) e a dublagem PT-BR.
     try {
@@ -1521,11 +1567,23 @@ async function measurePairSync(video, audio, reference, duration) {
     }));
     const consensus = consensusOffset(samples);
     if (consensus !== null) { syncMeasured.add(key); console.log('[sync] %s/%s ref=%d medido=%ss (fallback seria %ss)', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, consensus, durationFallback.toFixed(1)); return consensus; }
+    if (globalResult) {
+      const g = Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, globalResult.lagSeconds));
+      if (Math.abs(g) > 0.3) {
+        syncMeasured.add(key);
+        console.log('[sync] %s/%s ref=%d global=%ss (fallback seria %ss)', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, g.toFixed(2), durationFallback.toFixed(1));
+        return g;
+      }
+    }
     console.log('[sync] %s/%s ref=%d sem consenso -> fallback=%ss', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, durationFallback.toFixed(1));
     if (onsetValid) return Math.abs(durationFallback) > 0.3 ? durationFallback : 0;
     if (baseDurationFallback < 0) return 0;
     return Math.abs(durationFallback) > 2.5 ? durationFallback : 0;
   } catch {
+    if (globalResult) {
+      const g = Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, globalResult.lagSeconds));
+      if (Math.abs(g) > 0.3) return g;
+    }
     if (onsetValid) return Math.abs(durationFallback) > 0.3 ? durationFallback : 0;
     if (baseDurationFallback < 0) return 0;
     return Math.abs(durationFallback) > 2.5 ? durationFallback : 0;
@@ -1543,7 +1601,7 @@ function audioAdjustment(job, { video, audio, duration }) {
   const originals = originalAudioTracks(video, audio).filter(track => !track.disposition?.comment);
   const reference = originals.find(track => audioLanguage(track) !== audioLanguage(audio.track)) || originals[0];
   if (!reference) return Math.abs(durationFallback) > 2.5 ? durationFallback : 0;
-  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-onset-v4', probeCacheKey(video.source), reference.index,
+  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-global-v1', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
   if (syncCache.has(key)) {
     const cached = syncCache.get(key);
