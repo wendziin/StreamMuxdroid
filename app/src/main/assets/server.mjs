@@ -109,7 +109,7 @@ const quarantined = new Map();
 const quarantineDuration = 12 * 60 * 60 * 1000;
 let activeJobs = 0;
 let activeProbes = 0;
-const probeBatchSize = 8;
+const probeBatchSize = 4;
 const probeWaiters = new Set();
 const pendingCleanup = new Set();
 const hlsReaders = new Map();
@@ -337,7 +337,7 @@ function ffHeaders(headers) {
 
 async function resolveMedia(source, signal) {
   let url = sourceURL(source.url);
-  const timeout = AbortSignal.timeout(url.pathname.includes('/resolve/') ? 18000 : 8000);
+  const timeout = AbortSignal.timeout(url.pathname.includes('/resolve/') ? 30000 : 15000);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let headers = mediaHeaders(source.headers);
   for (let hop = 0; hop <= 5; hop++) {
@@ -1156,7 +1156,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
                   resolutionHint(label + ' ' + filename) >= 1080 });
             } catch { /* Invalid stream URL. */ }
           }
-          const total = settings.candidateQuota ?? 8;
+          const total = settings.candidateQuota ?? 6;
           const quota = Math.floor(total / queues.length) + Number(index < total % queues.length);
           const audioHint = stream => {
             const text = stream.release.normalize('NFD').replace(/\p{Diacritic}/gu, '');
@@ -1331,7 +1331,7 @@ const syncCacheLimit = 2000;
 const syncWindowMarker = 'wide-window-v8';
 const syncSampleSeconds = 25;
 const syncPcmRate = 8000;
-const syncAnalysisTimeoutMs = 15000;
+const syncAnalysisTimeoutMs = 60000;
 const syncMaxLag = 300;
 const syncInflight = new Map();
 const syncMeasured = new Set();
@@ -1577,7 +1577,9 @@ async function syncPcm(media, track, start, signal) {
 }
 
 async function measurePairSync(video, audio, reference, duration) {
-  const signal = AbortSignal.timeout(syncAnalysisTimeoutMs);
+  const controller = new AbortController();
+  const signalTimer = setTimeout(() => controller.abort(new Error('sync timeout')), syncAnalysisTimeoutMs);
+  const signal = controller.signal;
   const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-global-v3', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
   const audioDuration = Number(audio.track?.duration ?? audio.source?.duration);
@@ -1594,11 +1596,14 @@ async function measurePairSync(video, audio, reference, duration) {
     // deslocamento real entre a faixa de referencia e a dublagem.
     let globalResult = null;
     try {
-      const globalSignal = AbortSignal.timeout(45000);
+      const globalController = new AbortController();
+      const globalTimer = setTimeout(() => globalController.abort(new Error('global timeout')), 45000);
+      const globalSignal = globalController.signal;
       const [gRefPcm, gDubPcm] = await Promise.all([
         syncPcmRaw(original, reference, 0, globalSignal, 45),
         syncPcmRaw(dub || original, audio.track, 0, globalSignal, 45),
       ]);
+      clearTimeout(globalTimer);
       globalResult = globalAudioOffset(gRefPcm, gDubPcm);
       if (globalResult) {
         console.log('[sync-global] %s/%s ref=%d lag=%ss score=%s (2nd=%s)', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, globalResult.lagSeconds.toFixed(2), globalResult.score.toFixed(3), globalResult.secondScore.toFixed(3));
@@ -1606,16 +1611,19 @@ async function measurePairSync(video, audio, reference, duration) {
         console.log('[sync-global] %s/%s ref=%d sem correlacao confiavel', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index);
       }
     } catch (e) {
-      console.log('[sync-global] %s/%s ref=%d falhou (%s)', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, e?.message || e);
+      console.log('[sync-global] %s/%s ref=%d falhou (name=%s code=%s msg=%s)', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, e?.name, e?.code, e?.message || e);
     }
     // Alinhamento por inicio de fala (onset): mede a diferenca de silencio inicial
     // entre a faixa de referencia (idioma original) e a dublagem PT-BR.
     try {
-      const onsetSignal = AbortSignal.timeout(15000);
+      const onsetController = new AbortController();
+      const onsetTimer = setTimeout(() => onsetController.abort(new Error('onset timeout')), 15000);
+      const onsetSignal = onsetController.signal;
       const [refPcm, dubPcm] = await Promise.all([
         syncPcmRaw(original, reference, 0, onsetSignal, 10),
         syncPcmRaw(dub || original, audio.track, 0, onsetSignal, 10),
       ]);
+      clearTimeout(onsetTimer);
       const refOnset = firstSpeechOnsetSeconds(refPcm);
       const dubOnset = firstSpeechOnsetSeconds(dubPcm);
       if (refOnset !== null && dubOnset !== null) {
@@ -1677,6 +1685,8 @@ async function measurePairSync(video, audio, reference, duration) {
     if (onsetValid) return Math.abs(durationFallback) > 0.3 ? durationFallback : 0;
     if (baseDurationFallback < 0) return 0;
     return Math.abs(durationFallback) > 2.5 ? durationFallback : 0;
+  } finally {
+    clearTimeout(signalTimer);
   }
 }
 

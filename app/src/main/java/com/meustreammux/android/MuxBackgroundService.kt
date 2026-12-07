@@ -17,8 +17,21 @@ class MuxBackgroundService : Service() {
     companion object {
         private val recentLogs = ArrayDeque<String>()
         private val logLock = Any()
-        private const val LOG_LIMIT = 40
-        fun lastLogs(): String = synchronized(logLock) { recentLogs.joinToString("\n") }
+        private const val LOG_LIMIT = 2000
+        private var logFile: File? = null
+        fun attachLogFile(file: File) { synchronized(logLock) { logFile = file } }
+        fun lastLogs(): String = synchronized(logLock) {
+            val f = logFile
+            if (f != null && f.exists() && f.length() > 0) {
+                runCatching { f.readText() }.getOrNull()?.takeLast(200_000) ?: recentLogs.joinToString("\n")
+            } else {
+                recentLogs.joinToString("\n")
+            }
+        }
+        fun clearLogs() = synchronized(logLock) {
+            recentLogs.clear()
+            logFile?.let { runCatching { it.writeText("") } }
+        }
 
         internal fun safeLog(line: String): String = line.replace(Regex("https?://[^\\s\"'<>]+", RegexOption.IGNORE_CASE), "[URL privada]")
                 .replace(Regex("/(?:a|hls)/[\\w.-]+"), "/[token]")
@@ -29,7 +42,17 @@ class MuxBackgroundService : Service() {
             val safe = safeLog(line)
             synchronized(logLock) {
                 if (recentLogs.size >= LOG_LIMIT) recentLogs.removeFirst()
-                recentLogs.addLast(safe.take(400))
+                recentLogs.addLast(safe.take(2000))
+                val f = logFile
+                if (f != null) {
+                    try {
+                        f.appendText(safe.take(2000) + "\n")
+                        if (f.length() > 2 * 1024 * 1024) {
+                            val text = f.readText()
+                            f.writeText(text.takeLast(1024 * 1024))
+                        }
+                    } catch (_: Exception) { }
+                }
             }
         }
 
@@ -90,6 +113,7 @@ class MuxBackgroundService : Service() {
         try {
             val engine = File(filesDir, "engine").apply { mkdirs() }
             val data = File(filesDir, "data").apply { mkdirs() }
+            attachLogFile(File(data, "server.log").also { runCatching { it.writeText("") } })
             val temp = synchronized(tempLock) {
                 cacheDir.listFiles()?.filter { it.isDirectory && (it.name.startsWith("mux-hls-") || it.name == "hls") && it !in activeTemp }
                     ?.forEach { it.deleteRecursively() }
