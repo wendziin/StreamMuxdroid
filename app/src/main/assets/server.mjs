@@ -1417,7 +1417,7 @@ function globalAudioOffset(refPcm, dubPcm) {
   const refEnv = rawEnergyEnvelope(refPcm);
   const dubEnv = rawEnergyEnvelope(dubPcm);
   if (refEnv.length < 100 || dubEnv.length < 100) return null;
-  const maxLag = Math.min(1200, Math.floor(Math.min(refEnv.length, dubEnv.length) / 2));
+  const maxLag = Math.min(2400, Math.floor(Math.min(refEnv.length, dubEnv.length) / 2));
   let best = { lag: 0, score: -1 };
   let second = { lag: 0, score: -1 };
   for (let lag = -maxLag; lag <= maxLag; lag++) {
@@ -1436,8 +1436,8 @@ function globalAudioOffset(refPcm, dubPcm) {
     if (score > best.score) { second = best; best = { lag, score }; }
     else if (score > second.score) second = { lag, score };
   }
-  if (best.score < 0.12) return null;
-  if (best.score - second.score < 0.03) return null;
+  if (best.score < 0.06) { console.log('[sync-global] best score baixo: lag=%d score=%s 2nd=%s', best.lag, best.score.toFixed(3), second.score.toFixed(3)); return null; }
+  if (best.score - second.score < 0.015) { console.log('[sync-global] margem baixa: lag=%d score=%s 2nd=%s', best.lag, best.score.toFixed(3), second.score.toFixed(3)); return null; }
   return { lagSeconds: -best.lag / 20, score: best.score, secondScore: second.score, bestLag: best.lag };
 }
 
@@ -1459,11 +1459,11 @@ function sampleAudioOffset(reference, dub) {
     const varianceB = bb - b * b / count;
     if (varianceA < count * 0.01 || varianceB < count * 0.01) continue;
     const score = (ab - a * b / count) / Math.sqrt(varianceA * varianceB);
-    if (score >= (count < 240 ? 0.55 : 0.35)) scores.push({ lag, score });
+    if (score >= (count < 240 ? 0.40 : 0.25)) scores.push({ lag, score });
   }
   scores.sort((a, b) => b.score - a.score);
   const best = scores[0];
-  if (!best || best.score < 0.35 || best.score - (scores.find(v => Math.abs(v.lag - best.lag) > 3)?.score || 0) < 0.04) return null;
+  if (!best || best.score < 0.25 || best.score - (scores.find(v => Math.abs(v.lag - best.lag) > 3)?.score || 0) < 0.03) return null;
   return -best.lag;
 }
 
@@ -1471,7 +1471,7 @@ function consensusOffset(samples) {
   const ordered = samples.filter(Number.isInteger).sort((a, b) => a - b);
   let group = [];
   for (const first of ordered) {
-    const cluster = ordered.filter(lag => lag >= first && lag - first <= 3);
+    const cluster = ordered.filter(lag => lag >= first && lag - first <= 5);
     if (cluster.length > group.length) group = cluster;
   }
   if (group.length < 2) return null;
@@ -1485,7 +1485,7 @@ async function syncPcmRaw(media, track, start, signal, seconds = syncSampleSecon
     '-ss', start.toFixed(3), '-i', media.url, '-map', '0:' + track.index,
     '-t', String(seconds), '-af', 'highpass=f=300,lowpass=f=3000,aresample=' + syncPcmRate,
     '-ac', '1', '-ar', String(syncPcmRate), '-f', 's16le', 'pipe:1'],
-  { signal, encoding: 'buffer', maxBuffer: 512 * 1024, windowsHide: true });
+  { signal, encoding: 'buffer', maxBuffer: 2 * 1024 * 1024, windowsHide: true });
   return stdout;
 }
 
@@ -1495,7 +1495,7 @@ async function syncPcm(media, track, start, signal) {
 
 async function measurePairSync(video, audio, reference, duration) {
   const signal = AbortSignal.timeout(syncAnalysisTimeoutMs);
-  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-global-v1', probeCacheKey(video.source), reference.index,
+  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-global-v2', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
   const audioDuration = Number(audio.track?.duration ?? audio.source?.duration);
   const baseDurationFallback = Number.isFinite(audioDuration) && audioDuration > 0
@@ -1511,10 +1511,10 @@ async function measurePairSync(video, audio, reference, duration) {
     // deslocamento real entre a faixa de referencia e a dublagem.
     let globalResult = null;
     try {
-      const globalSignal = AbortSignal.timeout(30000);
+      const globalSignal = AbortSignal.timeout(45000);
       const [gRefPcm, gDubPcm] = await Promise.all([
-        syncPcmRaw(original, reference, 0, globalSignal, 30),
-        syncPcmRaw(dub || original, audio.track, 0, globalSignal, 30),
+        syncPcmRaw(original, reference, 0, globalSignal, 45),
+        syncPcmRaw(dub || original, audio.track, 0, globalSignal, 45),
       ]);
       globalResult = globalAudioOffset(gRefPcm, gDubPcm);
       if (globalResult) {
@@ -1536,7 +1536,7 @@ async function measurePairSync(video, audio, reference, duration) {
       const refOnset = firstSpeechOnsetSeconds(refPcm);
       const dubOnset = firstSpeechOnsetSeconds(dubPcm);
       if (refOnset !== null && dubOnset !== null) {
-        const candidate = dubOnset - refOnset;
+        const candidate = refOnset - dubOnset;
         if (Math.abs(candidate) <= 2.0) {
           onsetCorrection = candidate;
           onsetValid = true;
@@ -1556,7 +1556,13 @@ async function measurePairSync(video, audio, reference, duration) {
       onsetValid = false;
       console.log('[sync-onset] %s/%s ref=%d falhou (%s) -> correcao empirica %ss', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, e?.message || e, onsetCorrection.toFixed(1));
     }
-    durationFallback = Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, baseDurationFallback + onsetCorrection));
+    if (baseDurationFallback >= 0) {
+      durationFallback = Math.max(-syncMaxLag / 20, Math.min(syncMaxLag / 20, baseDurationFallback + onsetCorrection));
+    } else {
+      durationFallback = onsetValid
+        ? Math.max(0, Math.min(syncMaxLag / 20, onsetCorrection))
+        : 0;
+    }
     const samples = await Promise.all([0.10, 0.25, 0.45, 0.65, 0.80].map(async fraction => {
       try {
         const start = Math.min(duration - syncSampleSeconds, Math.max(0, duration * fraction - syncSampleSeconds / 2));
@@ -1565,6 +1571,7 @@ async function measurePairSync(video, audio, reference, duration) {
         return sampleAudioOffset(a, b);
       } catch { return null; }
     }));
+    console.log('[sync-samples] %s/%s ref=%d samples=%s', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, JSON.stringify(samples));
     const consensus = consensusOffset(samples);
     if (consensus !== null) { syncMeasured.add(key); console.log('[sync] %s/%s ref=%d medido=%ss (fallback seria %ss)', video.source?.addonHost || '?', audio.source?.addonHost || '?', reference.index, consensus, durationFallback.toFixed(1)); return consensus; }
     if (globalResult) {
@@ -1601,7 +1608,7 @@ function audioAdjustment(job, { video, audio, duration }) {
   const originals = originalAudioTracks(video, audio).filter(track => !track.disposition?.comment);
   const reference = originals.find(track => audioLanguage(track) !== audioLanguage(audio.track)) || originals[0];
   if (!reference) return Math.abs(durationFallback) > 2.5 ? durationFallback : 0;
-  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-global-v1', probeCacheKey(video.source), reference.index,
+  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-global-v2', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
   if (syncCache.has(key)) {
     const cached = syncCache.get(key);
