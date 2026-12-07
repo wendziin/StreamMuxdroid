@@ -109,7 +109,7 @@ const quarantined = new Map();
 const quarantineDuration = 12 * 60 * 60 * 1000;
 let activeJobs = 0;
 let activeProbes = 0;
-const probeBatchSize = 4;
+const probeBatchSize = 8;
 const probeWaiters = new Set();
 const pendingCleanup = new Set();
 const hlsReaders = new Map();
@@ -1156,7 +1156,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
                   resolutionHint(label + ' ' + filename) >= 1080 });
             } catch { /* Invalid stream URL. */ }
           }
-          const total = settings.candidateQuota ?? 15;
+          const total = settings.candidateQuota ?? 8;
           const quota = Math.floor(total / queues.length) + Number(index < total % queues.length);
           const audioHint = stream => {
             const text = stream.release.normalize('NFD').replace(/\p{Diacritic}/gu, '');
@@ -1779,7 +1779,11 @@ async function mux(job, combination, generation) {
   const directSeek = requestedOffset > 0 && job.forceDirectRemux;
   let offset = requestedOffset;
   const initial = !job.ready;
-  const adjustment = await audioAdjustment(job, combination);
+  const adjustment = await Promise.race([
+    audioAdjustment(job, combination),
+    new Promise(resolve => setTimeout(() => resolve(0), 2000))
+  ]);
+  if (adjustment === 0) console.log('[play] sync nao concluida em 2s; iniciando com offset 0 (cache sera preenchido em background)');
   console.log('[play] %s/%s fonte %d adjustment=%ss (video=%ss audio=%ss)', job.type, job.id, generation + 1,
     Number(adjustment).toFixed(2), Number(duration).toFixed(1), Number(audio.track?.duration ?? audio.source?.duration).toFixed(1));
   const originals = job.audioMode !== 'all' ? [] : originalAudioTracks(video, audio);
