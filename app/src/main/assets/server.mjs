@@ -1402,6 +1402,39 @@ function rawEnergyEnvelope(pcm) {
   return env;
 }
 
+function onsetStrengthEnvelope(pcm) {
+  const energy = rawEnergyEnvelope(pcm);
+  if (energy.length < 4) return energy;
+  const strength = [0];
+  for (let i = 1; i < energy.length; i++) {
+    const diff = energy[i] - energy[i - 1];
+    strength.push(diff > 0 ? diff : 0);
+  }
+  // suavizacao leve (media movel de 3 frames) para reduzir ruido de quantizacao
+  const out = [];
+  for (let i = 0; i < strength.length; i++) {
+    let s = 0, c = 0;
+    for (let j = Math.max(0, i - 1); j <= Math.min(strength.length - 1, i + 1); j++) { s += strength[j]; c++; }
+    out.push(s / c);
+  }
+  return out;
+}
+
+function normalizeEnvelope(env) {
+  const n = env.length;
+  if (n < 4) return null;
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += env[i];
+  const mean = sum / n;
+  let sq = 0;
+  for (let i = 0; i < n; i++) { const d = env[i] - mean; sq += d * d; }
+  const std = Math.sqrt(sq / n);
+  if (std < 1e-6) return null;
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) out[i] = (env[i] - mean) / std;
+  return out;
+}
+
 function firstSpeechOnsetSeconds(pcm) {
   const env = rawEnergyEnvelope(pcm);
   if (env.length < 4) return null;
@@ -1413,32 +1446,82 @@ function firstSpeechOnsetSeconds(pcm) {
   return null;
 }
 
-function globalAudioOffset(refPcm, dubPcm) {
-  const refEnv = rawEnergyEnvelope(refPcm);
-  const dubEnv = rawEnergyEnvelope(dubPcm);
-  if (refEnv.length < 100 || dubEnv.length < 100) return null;
-  const maxLag = Math.min(2400, Math.floor(Math.min(refEnv.length, dubEnv.length) / 2));
+function pearsonBestLag(ref, dub, maxLag) {
   let best = { lag: 0, score: -1 };
   let second = { lag: 0, score: -1 };
   for (let lag = -maxLag; lag <= maxLag; lag++) {
     let a = 0, b = 0, aa = 0, bb = 0, ab = 0, n = 0;
     const first = Math.max(0, -lag);
-    const end = Math.min(refEnv.length, dubEnv.length - lag);
+    const end = Math.min(ref.length, dub.length - lag);
     for (let i = first; i < end; i++) {
-      const x = refEnv[i], y = dubEnv[i + lag];
+      const x = ref[i], y = dub[i + lag];
       a += x; b += y; aa += x * x; bb += y * y; ab += x * y; n++;
     }
-    if (n < 100) continue;
+    if (n < 30) continue;
     const varA = aa - a * a / n;
     const varB = bb - b * b / n;
-    if (varA < 1e-6 || varB < 1e-6) continue;
+    if (varA < 1e-9 || varB < 1e-9) continue;
     const score = (ab - a * b / n) / Math.sqrt(varA * varB);
     if (score > best.score) { second = best; best = { lag, score }; }
     else if (score > second.score) second = { lag, score };
   }
-  if (best.score < 0.06) { console.log('[sync-global] best score baixo: lag=%d score=%s 2nd=%s', best.lag, best.score.toFixed(3), second.score.toFixed(3)); return null; }
-  if (best.score - second.score < 0.015) { console.log('[sync-global] margem baixa: lag=%d score=%s 2nd=%s', best.lag, best.score.toFixed(3), second.score.toFixed(3)); return null; }
-  return { lagSeconds: -best.lag / 20, score: best.score, secondScore: second.score, bestLag: best.lag };
+  return { best, second };
+}
+
+function segmentBestLag(refSeg, dubSeg, maxLag) {
+  const r = normalizeEnvelope(refSeg);
+  const d = normalizeEnvelope(dubSeg);
+  if (!r || !d) return null;
+  const { best, second } = pearsonBestLag(r, d, maxLag);
+  if (best.score < 0.15) return null;
+  if (best.score - second.score < 0.05) return null;
+  return { lag: best.lag, score: best.score, secondScore: second.score };
+}
+
+function globalAudioOffset(refPcm, dubPcm) {
+  const maxLag = 300; // 15 s em frames de 50 ms
+  const refOnset = onsetStrengthEnvelope(refPcm);
+  const dubOnset = onsetStrengthEnvelope(dubPcm);
+  // 1) Votacao por segmentos de 15 s (primeiros 45 s): mais robusto que um
+  //    unico pico global, porque exige concordancia entre trechos distintos.
+  const segLags = [];
+  const segScores = [];
+  const segLen = 300;
+  const numSegs = Math.min(3, Math.floor(Math.min(refOnset.length, dubOnset.length) / segLen));
+  for (let s = 0; s < numSegs; s++) {
+    const start = s * segLen;
+    const r = segmentBestLag(refOnset.slice(start, start + segLen), dubOnset.slice(start, start + segLen), maxLag);
+    if (r) { segLags.push(r.lag); segScores.push(r.score); }
+  }
+  if (segLags.length >= 2) {
+    const voted = consensusOffset(segLags);
+    if (voted !== null) {
+      console.log('[sync-global] onset-strength segmentos: lags=%s voted=%ss', JSON.stringify(segLags), voted.toFixed(2));
+      return { lagSeconds: voted, score: Math.max(...segScores), secondScore: 0, bestLag: Math.round(voted * 20) };
+    }
+  }
+  // 2) Correlacao global do sinal de onset strength inteiro.
+  const refOnsetN = normalizeEnvelope(refOnset);
+  const dubOnsetN = normalizeEnvelope(dubOnset);
+  if (refOnsetN && dubOnsetN && refOnsetN.length >= 100 && dubOnsetN.length >= 100) {
+    const { best, second } = pearsonBestLag(refOnsetN, dubOnsetN, maxLag);
+    if (best.score >= 0.15 && best.score - second.score >= 0.05) {
+      console.log('[sync-global] onset-strength global: lag=%d score=%s 2nd=%s', best.lag, best.score.toFixed(3), second.score.toFixed(3));
+      return { lagSeconds: -best.lag / 20, score: best.score, secondScore: second.score, bestLag: best.lag };
+    }
+  }
+  // 3) Fallback: envelope de energia bruta (metodo original), limiares relaxados.
+  const refEnergyN = normalizeEnvelope(rawEnergyEnvelope(refPcm));
+  const dubEnergyN = normalizeEnvelope(rawEnergyEnvelope(dubPcm));
+  if (refEnergyN && dubEnergyN && refEnergyN.length >= 100 && dubEnergyN.length >= 100) {
+    const { best, second } = pearsonBestLag(refEnergyN, dubEnergyN, maxLag);
+    if (best.score >= 0.10 && best.score - second.score >= 0.03) {
+      console.log('[sync-global] energia global: lag=%d score=%s 2nd=%s', best.lag, best.score.toFixed(3), second.score.toFixed(3));
+      return { lagSeconds: -best.lag / 20, score: best.score, secondScore: second.score, bestLag: best.lag };
+    }
+  }
+  console.log('[sync-global] sem correlacao confiavel (onset-strength + energia)');
+  return null;
 }
 
 function sampleAudioOffset(reference, dub) {
@@ -1495,7 +1578,7 @@ async function syncPcm(media, track, start, signal) {
 
 async function measurePairSync(video, audio, reference, duration) {
   const signal = AbortSignal.timeout(syncAnalysisTimeoutMs);
-  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-global-v2', probeCacheKey(video.source), reference.index,
+  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-global-v3', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
   const audioDuration = Number(audio.track?.duration ?? audio.source?.duration);
   const baseDurationFallback = Number.isFinite(audioDuration) && audioDuration > 0
@@ -1608,7 +1691,7 @@ function audioAdjustment(job, { video, audio, duration }) {
   const originals = originalAudioTracks(video, audio).filter(track => !track.disposition?.comment);
   const reference = originals.find(track => audioLanguage(track) !== audioLanguage(audio.track)) || originals[0];
   if (!reference) return Math.abs(durationFallback) > 2.5 ? durationFallback : 0;
-  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-global-v2', probeCacheKey(video.source), reference.index,
+  const key = createHash('sha256').update(JSON.stringify(['voice-band-300-3000-global-v3', probeCacheKey(video.source), reference.index,
     probeCacheKey(audio.source), audio.track.index])).digest('hex');
   if (syncCache.has(key)) {
     const cached = syncCache.get(key);
