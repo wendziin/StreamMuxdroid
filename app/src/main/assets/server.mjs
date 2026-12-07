@@ -740,7 +740,7 @@ function durationTolerance(seconds) {
 }
 
 function rank(sources, language, type) {
-  const videos = sources.filter(source => source.cachedDebridVideo ?? !source.audioReserve).flatMap(source => source.tracks.filter(track =>
+  const videos = sources.filter(source => source.cachedDebridVideo || !source.audioReserve).flatMap(source => source.tracks.filter(track =>
     track.codec_type === 'video' && !track.disposition?.attached_pic &&
     supportedVideoCodec(track) && !advertised4KDolbyVisionOnly(source.release || source.label, resolution(track))
   ).map(track => ({ source, track })));
