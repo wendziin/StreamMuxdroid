@@ -1241,6 +1241,12 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
   if (pairs.length && !verified.some(source => groupByHost.get(source.addonHost) === 'audio')) {
     console.warn('[fontes] grupo de áudio sem resultado: pares montados com as fontes de vídeo (fallback)');
   }
+  if (pairs.length === 0) {
+    const audioDiag = verified.flatMap(source =>
+      source.tracks.filter(track => track.codec_type === 'audio')
+        .map(track => audioLanguage(track) + '(p' + audioPriority(track, settings.language) + ')'));
+    console.log('[audio-diag] %s %s: verified=%d; audioTracks=%s', type, id, verified.length, audioDiag.join(', '));
+  }
   console.log('[busca] %s %s: %d resultados, %d sem cache confirmado, %d sondados, %d pendentes ao encerrar, %d pares, %d ms; falhas: %s',
     type, id, received, rejectedCache, verified.length, active, pairs.length, Date.now() - started,
     JSON.stringify(Object.fromEntries(failures)));
