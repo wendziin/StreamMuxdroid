@@ -225,7 +225,7 @@ function snapshot() {
 }
 function rememberDraft() {
   dirty = JSON.stringify(snapshot()) !== savedState;
-  const { vodM3u, ...draft } = snapshot();
+  const { vodM3u, audioOffsetSeconds, ...draft } = snapshot();
   try { localStorage.setItem(storageKey, JSON.stringify({ ...draft, dirty })); } catch {}
   updateDiagnosis();
 }
@@ -826,7 +826,7 @@ api().then(data => {
   savedState = JSON.stringify(snapshot());
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (saved?.dirty && Array.isArray(saved.sources)) { apply({ ...data, ...saved }); dirty = true; }
+    if (saved?.dirty && Array.isArray(saved.sources)) { const { audioOffsetSeconds, ...savedRest } = saved; apply({ ...data, ...savedRest }); dirty = true; }
   } catch {}
   const status = el('server-status');
   status.querySelector('span').textContent = 'Servidor Ativo • Porta ' + (location.port || (location.protocol === 'https:' ? '443' : '80'));
