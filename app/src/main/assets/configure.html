@@ -16,7 +16,9 @@ body,h1,h2,h3,p{margin:0}body{padding-bottom:116px}
 button,input,select,textarea{font:inherit;color:inherit}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 button{cursor:pointer}button:disabled{opacity:.5;cursor:default}
-input:not(.switch):not([type=range]),select,textarea{width:100%;min-width:0;border:1px solid #2a3c58;border-radius:9px;background:#0b1321;padding:10px 12px;min-height:42px}
+input:not(.switch):not(.backup-check):not([type=range]),select,textarea{width:100%;min-width:0;border:1px solid #2a3c58;border-radius:9px;background:#0b1321;padding:10px 12px;min-height:42px}
+.backup-check{accent-color:#3393ff;margin:0 6px 0 0}
+#lan-ping{color:var(--accent);overflow-wrap:anywhere}
 textarea{resize:vertical}
 input::placeholder,textarea::placeholder{color:#8092ac}
 label{display:block;font-weight:600;margin-bottom:5px}
@@ -57,7 +59,6 @@ h3{font-size:16px;letter-spacing:-.015em}.hint{font-size:14px;color:var(--muted)
 .quick-guide li>span{display:grid;place-items:center;flex:0 0 20px;height:20px;border-radius:6px;background:#1b3552;color:#a8e7ff;font-weight:600}
 .section-head{justify-content:space-between;margin-bottom:9px}.source-grid,.fields,.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
 .source,.card{padding:15px;border:1px solid var(--line);border-radius:13px;background:var(--card);min-width:0}
-.source-group{grid-column:1/-1;display:flex;align-items:center;gap:8px;margin:4px 0 -3px;color:#8fb4d4;font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:700}.source-group::after{content:"";flex:1;height:1px;background:#24384f}
 .source{display:grid;gap:10px}.source:has(.switch:not(:checked)){background:#0e1624}
 .source-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .source-title{min-width:0;display:grid;gap:5px;justify-items:start}
@@ -131,7 +132,7 @@ dialog::backdrop{background:#040710c9}dialog form{display:grid;gap:10px}
       <section id="panel-quality" role="tabpanel" aria-labelledby="tab-quality" hidden>
         <div class="section-title"><h2>Qualidade e Áudio</h2></div>
         <div class="card fields">
-          <div><label for="profile">Fila de exibição</label><select id="profile"><option value="default">Ambos · até 2× 4K + 1× 1080p (recomendado)</option><option value="4k">Apenas 4K</option><option value="1080p">Apenas 1080p</option></select></div>
+          <div><label for="profile">Fila de exibição</label><select id="profile"><option value="default">Padrão · 2x 4K + 1x 1080p</option><option value="4k">Apenas 4K</option><option value="1080p">Apenas 1080p</option></select></div>
           <div><label for="max-concurrent-streams">Telas Simultâneas (Multi-TV)</label><select id="max-concurrent-streams"><option value="2">2 telas</option><option value="4" selected>4 telas (Recomendado)</option><option value="6">6 telas</option></select></div>
           <div class="wide"><label><input id="force-direct-remux" class="switch" type="checkbox" checked> Forçar Remux Direto (Zero CPU - Ideal para Fire TV 4K / Smart TV)</label><p class="hint">Copia o vídeo sem recodificar. Ao avançar ou voltar, o corte segue o quadro-chave do vídeo. O processamento de áudio ainda pode usar CPU.</p></div>
           <div><label for="max-gb">Tamanho máximo (GB)</label><input id="max-gb" type="number" min="0.01" step="any" placeholder="Sem limite"></div>
@@ -144,6 +145,24 @@ dialog::backdrop{background:#040710c9}dialog form{display:grid;gap:10px}
         <div class="section-title"><h2>Links e VLC</h2></div>
         <div class="card stack"><h3>Links do Nuvio</h3><p class="hint">No Nuvio, abra a seção Addons e cole o link do manifesto. Use o link de rede para TVs e outros aparelhos conectados ao mesmo Wi-Fi.</p><p class="hint" id="network-info"></p><div class="button-row"><button type="button" class="button secondary" id="copy-local" disabled>Copiar Link Local (127.0.0.1)</button><button type="button" class="button secondary" id="copy" disabled>Copiar Link da Rede (Wi-Fi)</button></div></div>
         <div class="card stack"><h3>Último stream no VLC</h3><p class="hint">Abra um vídeo primeiro. Se o navegador não abrir o VLC, copie o link e cole em Abrir fluxo de rede no VLC.</p><div class="button-row"><button type="button" class="button secondary" id="copy-latest">Copiar Link do Último Stream</button></div></div>
+        <div class="card stack">
+          <h3>Exportar / Importar Configurações</h3>
+          <label><input type="checkbox" id="mask-export" class="backup-check" checked> Ocultar chaves privadas de Debrid ao exportar</label>
+          <div class="button-row"><button type="button" class="button secondary" id="export-config" disabled>Exportar (.json)</button><button type="button" class="button secondary" id="import-config" disabled>Importar (.json)</button></div>
+          <details id="config-text-options">
+            <summary>Copiar ou colar JSON</summary>
+            <label for="config-text">Configuração em JSON</label>
+            <textarea id="config-text" rows="5" spellcheck="false" autocomplete="off"></textarea>
+            <div class="button-row"><button type="button" class="button" id="select-config">Selecionar JSON</button><button type="button" class="button" id="paste-config" disabled>Importar JSON colado</button></div>
+          </details>
+          <input id="config-file" type="file" accept=".json,application/json" hidden>
+        </div>
+        <div class="card stack">
+          <h3>Teste de conexão na rede Wi-Fi</h3>
+          <p class="hint">Abra este endereço no navegador da TV ou do celular na mesma rede.</p>
+          <a id="lan-ping" target="_blank" rel="noopener noreferrer" hidden></a>
+          <p id="lan-ping-unavailable" class="hint" hidden>IPv4 da rede indisponível.</p>
+        </div>
       </section>
       <section id="panel-cache" role="tabpanel" aria-labelledby="tab-cache" hidden>
         <div class="section-title"><h2>Cache e Diagnóstico</h2></div>
@@ -186,7 +205,6 @@ function sourceLabel(row) {
   return [row.id, row.name, sourceHost(row.url)].join(' ');
 }
 function sourceRole(row) {
-  if (row.role === 'video' || row.role === 'audio') return row.role;
   const label = sourceLabel(row);
   if (/fenix|frost[\s._-]*stream|brasil[\s._-]*rd|iracema|pt[\s._-]*br|dublad/i.test(label)) return 'audio';
   if (/torrentio|comet|aiostreams|meteor|mediafusion|debrid|torbox|v[ií]deo|https?[\s._-]+v[ií]deo/i.test(label)) return 'video';
@@ -217,6 +235,25 @@ function canonicalSources(data) {
   }
   return prepared;
 }
+const maskedSecret = 'SUA_CHAVE_AQUI';
+function maskManifest(value) {
+  if (!value) return '';
+  try {
+    const url = new URL(manifestURL(value));
+    const segments = url.pathname.split('/').slice(1, -1);
+    if (segments.length) {
+      const allowed = /^(?:providers|sort|language|qualityfilter|limit|debridoptions)=([\w.,-]+)$/i;
+      const sensitive = /^(torbox|real-?debrid|all-?debrid|premiumize)=/i;
+      const torrentio = url.hostname === 'torrentio.strem.fun' && segments.length === 1;
+      const parameters = torrentio ? decodeURIComponent(segments[0]).split('|') : [];
+      const masked = parameters.length ? parameters.map(part =>
+        sensitive.test(part) ? sensitive.exec(part)[1] + '=' + maskedSecret : allowed.test(part) ? part : maskedSecret).join('|') : maskedSecret;
+      url.pathname = '/' + masked + '/manifest.json';
+    }
+    for (const key of [...url.searchParams.keys()]) url.searchParams.set(key, maskedSecret);
+    return url.href;
+  } catch { return maskedSecret; }
+}
 function snapshot() {
   return { sources, audioMode: el('language').value,
     forceDirectRemux: el('force-direct-remux').checked,
@@ -225,8 +262,10 @@ function snapshot() {
 }
 function rememberDraft() {
   dirty = JSON.stringify(snapshot()) !== savedState;
-  const { vodM3u, audioOffsetSeconds, ...draft } = snapshot();
-  try { localStorage.setItem(storageKey, JSON.stringify({ ...draft, dirty })); } catch {}
+  const { vodM3u, ...draft } = snapshot();
+  try { localStorage.setItem(storageKey, JSON.stringify({
+    ...draft, ...(vodM3u === maskedSecret ? { vodM3u } : {}), dirty
+  })); } catch {}
   updateDiagnosis();
 }
 function rememberSaved() {
@@ -306,12 +345,7 @@ function sourceTag(tag, row) {
 function renderSources() {
   const host = el('sources');
   host.replaceChildren();
-  const group = { video: 0, audio: 1, unknown: 2 };
-  const groupLabels = { video: 'Addons de vídeo / debrid', audio: 'Addons de áudio (dublagem)', unknown: 'Tipo não identificado' };
-  let shownGroup;
-  [...sources].sort((a, b) => group[sourceRole(a)] - group[sourceRole(b)]).forEach((row, index) => {
-    const groupRole = sourceRole(row);
-    if (groupRole !== shownGroup) { shownGroup = groupRole; host.append(make('div', 'source-group', groupLabels[groupRole])); }
+  sources.forEach((row, index) => {
     const basic = defaults.some(item => item.id === row.id);
     const wrapper = make('article', 'source');
     const title = make('div', 'source-title');
@@ -433,25 +467,10 @@ function renderSources() {
     if (!basic) {
       const remove = make('button', 'button subtle remove', 'Remover');
       remove.type = 'button';
-      remove.addEventListener('click', () => { sources.splice(sources.indexOf(row), 1); renderSources(); rememberDraft(); });
+      remove.addEventListener('click', () => { sources.splice(index, 1); renderSources(); rememberDraft(); });
       foot.append(remove);
     }
     const options = make('details', 'source-options');
-    const roleLabel = make('label', '', 'Tipo desta fonte');
-    const role = make('select');
-    role.id = id + '-role';
-    roleLabel.htmlFor = role.id;
-    for (const [value, text] of [['auto', 'Automático (detectar)'], ['video', 'Vídeo / Debrid'], ['audio', 'Áudio (dublagem PT-BR)']]) {
-      const option = make('option', '', text);
-      option.value = value;
-      role.append(option);
-    }
-    role.value = ['video', 'audio'].includes(row.role) ? row.role : 'auto';
-    role.addEventListener('change', () => {
-      row.role = role.value === 'auto' ? undefined : role.value;
-      sourceTag(tag, row);
-      rememberDraft();
-    });
     const offsetLabel = make('label', '', 'Ajuste de áudio desta fonte (s)');
     const offset = make('input');
     offset.id = id + '-offset';
@@ -465,7 +484,7 @@ function renderSources() {
       row.audioOffsetSec = offset.value === '' ? 0 : offset.valueAsNumber;
       rememberDraft();
     });
-    options.append(make('summary', '', 'Tipo e opções da fonte'), roleLabel, role, offsetLabel, offset);
+    options.append(make('summary', '', 'Opções de áudio'), offsetLabel, offset);
     wrapper.append(head, url, foot, options);
     host.append(wrapper);
     paint();
@@ -526,6 +545,10 @@ tabs.forEach((tab, index) => {
 
 async function save() {
   if (saving || !links) return false;
+  if ([el('vod-m3u').value, ...sources.map(row => row.url)].some(url => url.includes(maskedSecret))) {
+    feedback('Substitua SUA_CHAVE_AQUI pelas URLs ou chaves reais antes de salvar.', true);
+    return false;
+  }
   const invalid = Array.from(el('settings').elements).find(field => field.willValidate && !field.validity.valid);
   if (invalid) {
     activate(el(invalid.closest('[role=tabpanel]').getAttribute('aria-labelledby')));
@@ -555,6 +578,64 @@ async function save() {
 }
 el('settings').noValidate = true;
 el('settings').addEventListener('submit', event => { event.preventDefault(); save(); });
+el('export-config').addEventListener('click', () => {
+  const data = snapshot();
+  const masked = el('mask-export').checked;
+  data.sources = data.sources.map(({ id, name, enabled, url, audioOffsetSec }) => ({
+    id, name, enabled, url: masked ? maskManifest(url) : url, audioOffsetSec
+  }));
+  if (masked && data.vodM3u) data.vodM3u = maskedSecret;
+  const text = JSON.stringify(data, null, 2);
+  el('config-text').value = text;
+  el('config-text-options').open = true;
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const link = make('a');
+  link.href = url;
+  link.download = 'MeuStreamMux-config.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  feedback(masked ? 'Configurações exportadas com URLs privadas mascaradas.' : 'Configurações exportadas com as chaves incluídas.');
+});
+el('import-config').addEventListener('click', () => {
+  el('config-text-options').open = true;
+  el('config-file').click();
+});
+async function importConfiguration(text) {
+  if (saving || !links) return;
+  try {
+    if (new Blob([text]).size > 96 * 1024) throw new Error('O JSON de configuração deve ter até 96 KiB.');
+    const data = JSON.parse(text);
+    if (!data || typeof data !== 'object' || !Array.isArray(data.sources) || data.sources.length > 16 ||
+        data.sources.some(row => !row || typeof row.id !== 'string' || typeof row.name !== 'string' ||
+          typeof row.enabled !== 'boolean' || typeof row.url !== 'string')) throw new Error('Selecione um JSON de configuração válido do MeuStreamMux.');
+    const current = snapshot();
+    const imported = { ...current, ...data, sources: data.sources.map(row => {
+      const existing = current.sources.find(previous => previous.id === row.id &&
+        !previous.url.includes(maskedSecret) && maskManifest(previous.url) === row.url);
+      return { id: row.id, name: row.name, enabled: row.enabled, url: existing?.url ?? row.url,
+        audioOffsetSec: row.audioOffsetSec };
+    }) };
+    if (data.vodM3u === maskedSecret && current.vodM3u && current.vodM3u !== maskedSecret) imported.vodM3u = current.vodM3u;
+    apply(imported);
+    rememberDraft();
+    if (await save()) feedback('Configurações importadas e salvas.');
+  } catch (error) { feedback(error.message, true); }
+}
+el('config-file').addEventListener('change', async event => {
+  const [file] = event.target.files;
+  if (!file) return;
+  try {
+    if (file.size > 96 * 1024) throw new Error('O JSON de configuração deve ter até 96 KiB.');
+    await importConfiguration(await file.text());
+  } catch (error) { feedback(error.message, true); }
+  finally { event.target.value = ''; }
+});
+el('select-config').addEventListener('click', () => {
+  el('config-text').focus();
+  el('config-text').select();
+});
+el('paste-config').addEventListener('click', () => importConfiguration(el('config-text').value));
+
 for (const id of ['language', 'profile', 'max-gb', 'vod-m3u', 'max-concurrent-streams', 'force-direct-remux']) el(id).addEventListener('change', rememberDraft);
 el('audio-offset').addEventListener('input', () => { updateOffset(); rememberDraft(); });
 el('add').addEventListener('click', () => {
@@ -819,6 +900,12 @@ document.addEventListener('visibilitychange', syncStatusPolling);
 api().then(data => {
   links = data.links;
   const lanHost = new URL(links.lan).hostname;
+  const ping = new URL('/ping', links.lan);
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(lanHost) && !lanHost.startsWith('127.')) {
+    el('lan-ping').href = ping.href;
+    el('lan-ping').textContent = ping.href;
+    el('lan-ping').hidden = false;
+  } else el('lan-ping-unavailable').hidden = false;
   el('network-info').textContent = ['localhost', '127.0.0.1', '[::1]'].includes(lanHost)
     ? 'IPv4 da rede indisponível. Conecte o servidor à rede doméstica para usar na TV.'
     : 'Endereço na rede: ' + lanHost + '. Mantenha o servidor e a TV na mesma rede.';
@@ -826,13 +913,14 @@ api().then(data => {
   savedState = JSON.stringify(snapshot());
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (saved?.dirty && Array.isArray(saved.sources)) { const { audioOffsetSeconds, ...savedRest } = saved; apply({ ...data, ...savedRest }); dirty = true; }
+    if (saved?.dirty && Array.isArray(saved.sources)) { apply({ ...data, ...saved }); dirty = true; }
   } catch {}
   const status = el('server-status');
   status.querySelector('span').textContent = 'Servidor Ativo • Porta ' + (location.port || (location.protocol === 'https:' ? '443' : '80'));
   status.dataset.online = 'true';
   if (!data.ready) feedback('FFmpeg ou FFprobe indisponível.', true);
   for (const id of ['save', 'restore', 'copy-local', 'copy', 'test-sources', 'clear-cache', 'test-m3u', 'torrentio-open']) el(id).disabled = false;
+  el('export-config').disabled = el('import-config').disabled = el('paste-config').disabled = false;
   syncStatusPolling();
 }).catch(error => {
   el('server-status').querySelector('span').textContent = 'Servidor indisponível';
