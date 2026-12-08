@@ -666,7 +666,9 @@ function sourceFrameRate(source) {
 function compatibleFrameRates(video, audio) {
   if (video.source === audio.source) return true;
   const videoFps = frameRate(video.track);
-  return videoFps === null || audio.sourceFps === null || Math.abs(videoFps - audio.sourceFps) <= 0.05;
+  // Releases diferentes do mesmo título podem ter fps ligeiramente distintos
+  // (ex.: 23.976 vs 24). Relaxa de 0.05 para 0.5 fps para não zerar pares.
+  return videoFps === null || audio.sourceFps === null || Math.abs(videoFps - audio.sourceFps) <= 0.5;
 }
 
 function advertised4KAvc(label, tier) {
@@ -742,7 +744,9 @@ function compatibleSeries(video, audio) {
 
 function durationTolerance(seconds) {
   // Áudio e vídeo de releases diferentes variam de alguns segundos a ~0,3% da duração.
-  return Math.min(20, Math.max(8, seconds * 0.003));
+  // Relaxado para 0,5% (min 15 s, max 45 s) para não descartar releases do mesmo
+  // título cujas durações diferem por cortes/intros/créditos.
+  return Math.min(45, Math.max(15, seconds * 0.005));
 }
 
 function rank(sources, language, type) {
@@ -764,10 +768,24 @@ function rank(sources, language, type) {
     if (match) return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
     return source.duration;
   };
-  return videos.flatMap(video => audios.map(audio => ({
+  const candidates = videos.flatMap(video => audios.map(audio => ({
     video, audio, duration: duration(video), difference: Math.abs(duration(audio) - duration(video))
-  })).filter(pair => pair.duration > 0 && duration(pair.audio) > 0 && pair.difference <= durationTolerance(pair.duration) &&
-    compatibleFrameRates(pair.video, pair.audio) && (type !== 'series' || compatibleSeries(pair.video, pair.audio))))
+  })));
+  const rejected = { duration: 0, fps: 0, series: 0, other: 0 };
+  const pairs = candidates.filter(pair => {
+    if (!(pair.duration > 0 && duration(pair.audio) > 0)) { rejected.other++; return false; }
+    if (pair.difference > durationTolerance(pair.duration)) { rejected.duration++; return false; }
+    if (!compatibleFrameRates(pair.video, pair.audio)) { rejected.fps++; return false; }
+    if (type === 'series' && !compatibleSeries(pair.video, pair.audio)) { rejected.series++; return false; }
+    return true;
+  });
+  if (pairs.length === 0 && videos.length > 0 && audios.length > 0) {
+    const audioCodes = [...new Set(audios.map(a => audioLanguage(a.track)))].join(',');
+    console.log('[rank-diag] type=%s videos=%d audios=%d total=%d -> 0 pares; rejeicoes: duracao=%d fps=%d series=%d outro=%d; audioCodes=%s; tol=%.1fs',
+      type, videos.length, audios.length, candidates.length, rejected.duration, rejected.fps, rejected.series, rejected.other, audioCodes,
+      durationTolerance(candidates[0]?.duration || 0));
+  }
+  return pairs
     .sort((a, b) => Number(b.difference <= 1) - Number(a.difference <= 1) ||
       videoTier(b.video) - videoTier(a.video) ||
       (videoTier(a.video) === 2160 ? colorPreference(b.video.source.release || b.video.source.label, b.video.track) -
