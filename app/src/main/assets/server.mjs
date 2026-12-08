@@ -2643,10 +2643,10 @@ const server = http.createServer(async (req, res) => {
         const settings = { ...config, language: selectedAudioMode(config) };
         let preview = [];
         let passedDeadline = false;
-        const discovery = findSources(type, id, settings, 60000, true, pairs => {
-          preview = pairs;
-          if (passedDeadline && searches.get(identifier) === entry) entry.result = Promise.resolve(pairs);
-        });
+        let earlyResolved = false;
+        let resolveEarly;
+        const earlyPromise = new Promise(resolve => { resolveEarly = resolve; });
+        const entry = { expiry: Infinity, result: null };
         let responseTimer;
         const responseTimeout = new Promise(resolve => {
           responseTimer = setTimeout(() => {
@@ -2655,14 +2655,24 @@ const server = http.createServer(async (req, res) => {
             resolve(preview);
           }, Math.max(0, streamTimeoutMs - (Date.now() - requestedAt)));
         });
-        const result = Promise.race([discovery, responseTimeout]).finally(() => clearTimeout(responseTimer));
-        const entry = { expiry: Infinity, result };
+        const discovery = findSources(type, id, settings, 60000, true, pairs => {
+          preview = pairs;
+          if (pairs.length && !earlyResolved) {
+            earlyResolved = true;
+            // Responde assim que o primeiro par válido aparece; a descoberta
+            // continua em background e atualiza o cache com mais opções.
+            setTimeout(() => resolveEarly(preview), 1200);
+          }
+          if (passedDeadline && searches.get(identifier) === entry) entry.result = Promise.resolve(pairs);
+        });
+        const result = Promise.race([discovery, earlyPromise, responseTimeout]).finally(() => clearTimeout(responseTimer));
+        entry.result = result;
         search = entry;
         searches.set(identifier, entry);
         discovery.then(pairs => {
           if (searches.get(identifier) !== entry) return;
           entry.result = Promise.resolve(pairs);
-          entry.expiry = Date.now() + (pairs.length ? 60000 : 3000);
+          entry.expiry = Date.now() + (pairs.length ? 180000 : 3000);
           if (passedDeadline && pairs.length) lastBackgroundPairAt = Date.now();
         }).catch(() => { entry.expiry = Date.now() + 3000; });
       }
