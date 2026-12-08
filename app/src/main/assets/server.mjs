@@ -2667,11 +2667,18 @@ const server = http.createServer(async (req, res) => {
         });
         const discovery = findSources(type, id, settings, 60000, true, pairs => {
           preview = pairs;
-          if (pairs.length && !earlyResolved) {
+          // Responde cedo apenas quando já existe ao menos um par que de fato
+          // aparecerá na resposta (áudio PT-BR elegível e visível no perfil),
+          // evitando a tela vazia que exigia reload manual. A descoberta
+          // continua em background e atualiza o cache com mais opções.
+          const eligibleNow = pairs.filter(pair => pairAvailable(pair) &&
+            audioPriority(pair.audio.track, selectedAudioMode(config)) > 0);
+          let visibleNow = visiblePairs(eligibleNow, config.profile);
+          if (!visibleNow.length && eligibleNow.length) visibleNow = profileFallbackPairs(eligibleNow, config.profile);
+          const hasVisibleNow = streamOptions(visibleNow).length > 0;
+          if (hasVisibleNow && !earlyResolved) {
             earlyResolved = true;
-            // Responde assim que o primeiro par válido aparece; a descoberta
-            // continua em background e atualiza o cache com mais opções.
-            setTimeout(() => resolveEarly(preview), 1200);
+            setTimeout(() => resolveEarly(preview), 2000);
           }
           if (passedDeadline && searches.get(identifier) === entry) entry.result = Promise.resolve(pairs);
         });
