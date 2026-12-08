@@ -1050,8 +1050,18 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
             const resultDuration = Number(result?.duration);
             // Descarta clipes/amostras curtas (ex.: trailers de 120 s) que nao podem
             // parear com o filme: evita pares falsos e nao polui a lista verified.
-            const clipThreshold = longestVerifiedDuration >= 600
-              ? Math.max(120, longestVerifiedDuration * 0.2)
+            // Referência robusta: usa o quartil inferior das durações já verificadas,
+            // para que um outlier muito longo (ex.: pacote de temporada) não eleve o
+            // limiar e descarte episódios/filmes válidos como "clipe curto".
+            const verifiedDurations = verified
+              .map(source => Number(source.duration))
+              .filter(value => Number.isFinite(value) && value > 0)
+              .sort((a, b) => a - b);
+            const referenceDuration = verifiedDurations.length
+              ? verifiedDurations[Math.max(0, Math.floor((verifiedDurations.length - 1) * 0.25))]
+              : longestVerifiedDuration;
+            const clipThreshold = referenceDuration >= 600
+              ? Math.max(120, referenceDuration * 0.2)
               : 300;
             if (Number.isFinite(resultDuration) && resultDuration > 0 && resultDuration < clipThreshold) {
               console.log('[sonda] %s %s addon=%s mídia=%s ref=%s descartado (clipe curto, %ss)', type, id, queue.host,
