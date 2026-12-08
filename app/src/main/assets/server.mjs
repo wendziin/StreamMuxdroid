@@ -311,7 +311,13 @@ function audioPriority(track, mode) {
   if (/commentary|comentario|audiodescri/.test(title) || track.disposition?.comment) return 0;
   const code = audioLanguage(track);
   if (mode === 'all') return code === 'pt-BR' ? 5 : code === 'und' ? 1 : 4;
-  return code === mode ? 5 : 0;
+  if (code === mode) return 5;
+  // Fontes de áudio dedicadas (bestcine, froststream, etc.) frequentemente não
+  // marcam o idioma da faixa. Trata áudio não identificado como candidato de
+  // menor prioridade em vez de descartá-lo, evitando tela vazia sem abrir
+  // espaço para faixas explicitamente em outro idioma.
+  if (code === 'und') return 4;
+  return 0;
 }
 
 function tlsInputOptions(url) {
