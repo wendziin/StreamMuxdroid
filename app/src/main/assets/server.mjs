@@ -2705,19 +2705,8 @@ const server = http.createServer(async (req, res) => {
             audioPriority(pair.audio.track, selectedAudioMode(config)) > 0);
           let visibleNow = visiblePairs(eligibleNow, config.profile);
           if (!visibleNow.length && eligibleNow.length) visibleNow = profileFallbackPairs(eligibleNow, config.profile);
-          const optionsNow = streamOptions(visibleNow);
-          const hasVisibleNow = optionsNow.length > 0;
-          // Em modo "Padrão" (ambas as qualidades), só responde cedo quando
-          // já existe pelo menos uma opção 4K E uma 1080p visíveis, OU quando
-          // já se passaram 4 s (para não atrasar quando só há uma qualidade).
-          // Isso evita a resposta antecipada sair com apenas uma qualidade
-          // quando ambas estão disponíveis nos addons.
-          const hasBothQualities = optionsNow.some(o => o.tier === 2160) &&
-            optionsNow.some(o => o.tier === 1080);
-          const elapsed = Date.now() - requestedAt;
-          const readyToResolveEarly = hasVisibleNow && !earlyResolved &&
-            (hasBothQualities || elapsed >= 4000);
-          if (readyToResolveEarly) {
+          const hasVisibleNow = streamOptions(visibleNow).length > 0;
+          if (hasVisibleNow && !earlyResolved) {
             earlyResolved = true;
             setTimeout(() => resolveEarly(preview), 2000);
           }
@@ -2754,13 +2743,6 @@ const server = http.createServer(async (req, res) => {
         .map(option => televisionStream(option, origin, type, id)) };
       if (!response.streams.length) {
         console.log('[stream] %s: %d pares verificados, nenhum elegível para as vagas do perfil', identifier, pairs.length);
-      } else {
-        const __opts = streamOptions(visible);
-        console.log('[stream] %s: %d streams retornados (%d×4K, %d×1080p) de %d pares', identifier,
-          response.streams.length,
-          __opts.filter(o => o.tier === 2160).length,
-          __opts.filter(o => o.tier === 1080).length,
-          pairs.length);
       }
       console.log('[stream] %s JSON: %s', identifier, JSON.stringify({ streams: response.streams.map(stream => ({
         ...stream, url: origin + '/hls/[token]/index.m3u8'
