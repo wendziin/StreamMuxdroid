@@ -8,6 +8,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -16,6 +17,7 @@ import android.os.*
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.*
@@ -35,13 +37,19 @@ class MainActivity : Activity() {
     private var checkingEngine = false
     private var launchError: String? = null
     private var configLoaded = false
-    private val appBackground = Color.rgb(9, 14, 23)
-    private val surface = Color.rgb(17, 27, 43)
-    private val border = Color.rgb(40, 57, 82)
-    private val textForegroundColor = Color.rgb(237, 244, 255)
-    private val muted = Color.rgb(164, 181, 203)
-    private val accent = Color.rgb(101, 221, 255)
-    private val mint = Color.rgb(137, 240, 185)
+
+    // ── Paleta (redesign) ──────────────────────────────────────────────────
+    private val appBackground = Color.parseColor("#070D17")   // fundo profundo
+    private val surface = Color.parseColor("#111A2B")          // card
+    private val surfaceElevated = Color.parseColor("#16233A")  // botão/card elevado
+    private val border = Color.parseColor("#243650")           // borda sutil
+    private val textForegroundColor = Color.parseColor("#EDF4FF")
+    private val muted = Color.parseColor("#93A5C0")
+    private val accent = Color.parseColor("#5EEAD4")           // teal principal
+    private val accentBlue = Color.parseColor("#38BDF8")       // azul de apoio
+    private val mint = Color.parseColor("#6EE7B7")             // status online
+    private val danger = Color.parseColor("#FCA5A5")
+
     private lateinit var home: ScrollView
     private lateinit var configuration: LinearLayout
     private lateinit var closeConfig: Button
@@ -82,56 +90,106 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(appBackground)
+            background = gradientBg(
+                intArrayOf(Color.parseColor("#05080F"), appBackground, Color.parseColor("#0B1524")),
+                dp(0), orientation = GradientDrawable.Orientation.TOP_BOTTOM
+            )
         }
         applyInsets(root)
 
+        // Coluna central com largura máxima (legível em TV/paisagem, sem esticar)
+        val homeRoot = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(24))
+            setPadding(dp(20), dp(24), dp(20), dp(28))
+        }
+        homeRoot.addView(controls, LinearLayout.LayoutParams(-1, -2))
+        homeRoot.post {
+            val w = minOf(homeRoot.width, dp(680))
+            if (controls.layoutParams.width != w) {
+                controls.layoutParams.width = w
+                controls.requestLayout()
+            }
         }
         home = ScrollView(this).apply {
             isFillViewport = true
-            addView(controls)
+            addView(homeRoot)
+            isScrollbarFadingEnabled = true
         }
         root.addView(home, LinearLayout.LayoutParams(-1, -1))
 
+        // ── Hero ───────────────────────────────────────────────────────────
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = gradientBg(
+                intArrayOf(Color.parseColor("#0E2A4A"), Color.parseColor("#0F766E"), Color.parseColor("#134E4A")),
+                dp(24), stroke = Color.parseColor("#2DD4BF")
+            )
+            setPadding(dp(22), dp(22), dp(22), dp(20))
+            elevation = dp(4).toFloat()
+        }
         val heading = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val logoTile = FrameLayout(this).apply {
+            background = gradientBg(
+                intArrayOf(Color.WHITE, Color.parseColor("#CCFBF1")),
+                dp(18), stroke = Color.parseColor("#99F6E4")
+            )
+            elevation = dp(3).toFloat()
+        }
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.ic_launcher_foreground)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            background = rounded(surface, dp(18), border)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        heading.addView(logo, LinearLayout.LayoutParams(dp(76), dp(76)).apply { marginEnd = dp(14) })
+        logoTile.addView(logo, FrameLayout.LayoutParams(-1, -1))
+        heading.addView(logoTile, LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(16) })
         val identity = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        identity.addView(label("MeuStreamMux", 26).apply { setTypeface(null, Typeface.BOLD) })
-        identity.addView(label("Dual-Stream 4K • Áudio PT-BR", 13, muted))
-        status = label("Parado", 12).apply {
-            setPadding(dp(10), dp(5), dp(10), dp(5))
+        identity.addView(label("MeuStreamMux", 27).apply {
+            setTypeface(null, Typeface.BOLD); letterSpacing = 0.01f
+        })
+        identity.addView(label("Dual-Stream 4K • Áudio PT-BR", 13, Color.parseColor("#CCFBF1")))
+        status = label("Parado", 12, Color.parseColor("#CCFBF1")).apply {
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        identity.addView(status, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(5) })
+        identity.addView(status, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10) })
         heading.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
-        controls.addView(heading)
-        toggle = button(controls, "Ligar Servidor", primary = true) { toggleServer() }
+        hero.addView(heading)
+        hero.addView(label(
+            "Vídeo 4K/1080p pareado com a dublagem certa, entregue em HLS ao Nuvio — direto do aparelho.",
+            13, Color.parseColor("#A7F3D0")
+        ).apply { setPadding(0, dp(14), 0, 0) })
+        controls.addView(hero, LinearLayout.LayoutParams(-1, -2))
 
-        val checklist = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(surface, dp(16), border)
-            setPadding(dp(16), dp(13), dp(16), dp(13))
-        }
-        checklist.addView(label("Prontidão", 16).apply { setTypeface(null, Typeface.BOLD) })
+        toggle = button(controls, "Ligar Servidor", primary = true) { toggleServer() }
+        (toggle.layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(16)
+
+        // ── Prontidão ──────────────────────────────────────────────────────
+        val checklist = card()
+        checklist.addView(eyebrow("Prontidão"))
         motor = label("", 14).also { checklist.addView(it) }
         network = label("", 14).also { checklist.addView(it) }
-        checklist.addView(label("Na 1ª busca no Nuvio, aguarde ~20s e toque em atualizar (↻)", 13, muted))
-        controls.addView(checklist, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        checklist.addView(label("Na 1ª busca no Nuvio, aguarde ~20s e toque em atualizar (↻)", 13, muted)
+            .apply { setPadding(0, dp(8), 0, 0) })
+        controls.addView(checklist, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
 
+        controls.addView(eyebrow("Conectar ao Nuvio").apply {
+            (layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin = dp(20)
+        })
         copyHere = button(controls, "Copiar Link Local (127.0.0.1)") { copy(localLink) }
         copyLan = button(controls, "Copiar Link de Rede (Wi-Fi)") { copy(lanLink) }
-        config = button(controls, "Abrir Painel de Configurações") { showConfiguration() }
+        config = button(controls, "Abrir Painel de Configurações", primary = true) { showConfiguration() }
         button(controls, "Otimização de bateria (opcional)") { requestBatteryExemption() }
 
+        // ── Logs ───────────────────────────────────────────────────────────
+        val logsHeader = eyebrow("Diagnóstico").apply {
+            (layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin = dp(20)
+        }
+        controls.addView(logsHeader)
         logToggle = button(controls, "Últimos Logs do Servidor  ▾") {
             val expand = logPanel.visibility != View.VISIBLE
             logPanel.visibility = if (expand) View.VISIBLE else View.GONE
@@ -140,34 +198,47 @@ class MainActivity : Activity() {
         }
         logPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(surface, dp(14), border)
-            setPadding(dp(10), 0, dp(10), dp(10))
+            background = rounded(Color.parseColor("#0A111E"), dp(18), border)
+            setPadding(dp(14), dp(12), dp(14), dp(14))
             visibility = View.GONE
         }
-        button(logPanel, "Copiar Logs") { copyLogs() }
-        logs = label("", 12).apply {
+        button(logPanel, "Copiar Logs", compact = true) { copyLogs() }
+        logs = label("", 12, Color.parseColor("#B6C6DE")).apply {
             typeface = Typeface.MONOSPACE
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setLineSpacing(0f, 1.25f)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
         }
         logScroll = ScrollView(this).apply {
-            setBackgroundColor(appBackground)
+            background = rounded(appBackground, dp(12), Color.parseColor("#1C2A42"))
             isFillViewport = true
             isFocusable = true
             isNestedScrollingEnabled = true
             addView(logs)
         }
-        logPanel.addView(logScroll, LinearLayout.LayoutParams(-1, dp(180)))
-        controls.addView(logPanel)
+        logPanel.addView(logScroll, LinearLayout.LayoutParams(-1, dp(190)).apply { topMargin = dp(10) })
+        controls.addView(logPanel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 
+        // ── Configurações (WebView) ────────────────────────────────────────
         configuration = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
+            background = gradientBg(
+                intArrayOf(appBackground, Color.parseColor("#0B1524")),
+                dp(0), orientation = GradientDrawable.Orientation.TOP_BOTTOM
+            )
         }
         val configBar = LinearLayout(this).apply {
-            setBackgroundColor(surface)
-            setPadding(dp(12), dp(4), dp(12), dp(8))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(surface, 0, Color.TRANSPARENT)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
         }
-        closeConfig = button(configBar, "✕ Fechar Configurações") { hideConfiguration() }
+        val configTitle = label("Configurações", 17, textForegroundColor).apply {
+            setTypeface(null, Typeface.BOLD)
+        }
+        configBar.addView(configTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        closeConfig = button(configBar, "✕ Fechar", compact = true) { hideConfiguration() }
+        (closeConfig.layoutParams as ViewGroup.MarginLayoutParams).apply { topMargin = 0; marginEnd = 0 }
         configuration.addView(configBar)
         web = WebView(this).apply {
             setBackgroundColor(appBackground)
@@ -339,8 +410,12 @@ class MainActivity : Activity() {
         }
         if (status.text.toString() != badge || status.background == null) {
             status.text = badge
-            status.setTextColor(if (online) mint else muted)
-            status.background = rounded(if (online) Color.rgb(15, 48, 41) else surface, dp(20), if (online) mint else border)
+            status.setTextColor(if (online) Color.parseColor("#052E22") else Color.parseColor("#CCFBF1"))
+            status.background = if (online) {
+                rounded(Color.parseColor("#6EE7B7"), dp(999), Color.parseColor("#A7F3D0"))
+            } else {
+                rounded(Color.parseColor("#0F766E"), dp(999), Color.parseColor("#5EEAD4"))
+            }
         }
         motor.text = when {
             online -> "● Motor & Porta 7000 · Ativo"
@@ -367,7 +442,6 @@ class MainActivity : Activity() {
             configLoaded = false
         }
     }
-
 
     private fun requestBatteryExemption() {
         val power = getSystemService(PowerManager::class.java)
@@ -404,6 +478,24 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Link copiado", Toast.LENGTH_SHORT).show()
     }
 
+    // ── Componentes visuais ────────────────────────────────────────────────
+
+    private fun eyebrow(value: String) = label(value.uppercase(), 11, accent).apply {
+        setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL), Typeface.NORMAL)
+        letterSpacing = 0.12f
+        setPadding(0, 0, 0, dp(8))
+    }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = gradientBg(
+            intArrayOf(surfaceElevated, surface),
+            dp(20), stroke = border, orientation = GradientDrawable.Orientation.TOP_BOTTOM
+        )
+        setPadding(dp(20), dp(18), dp(20), dp(18))
+        elevation = dp(3).toFloat()
+    }
+
     private fun label(value: String, size: Int, color: Int = textForegroundColor) = TextView(this).apply {
         text = value
         textSize = size.toFloat()
@@ -414,26 +506,57 @@ class MainActivity : Activity() {
     private fun rounded(color: Int, radius: Int, stroke: Int) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = radius.toFloat()
-        setStroke(dp(1), stroke)
+        if (stroke != Color.TRANSPARENT) setStroke(dp(1), stroke)
     }
 
-    private fun button(parent: LinearLayout, value: String, primary: Boolean = false, action: () -> Unit) = Button(this).apply {
+    private fun gradientBg(
+        colors: IntArray, radius: Int, stroke: Int? = null,
+        orientation: GradientDrawable.Orientation = GradientDrawable.Orientation.TL_BR
+    ) = GradientDrawable(orientation, colors).apply {
+        cornerRadius = radius.toFloat()
+        if (stroke != null) setStroke(dp(1), stroke)
+    }
+
+    private fun button(
+        parent: ViewGroup, value: String, primary: Boolean = false,
+        compact: Boolean = false, action: () -> Unit
+    ) = Button(this).apply {
         text = value
         isAllCaps = false
-        minHeight = dp(if (primary) 54 else 46)
-        setPadding(dp(14), dp(10), dp(14), dp(10))
-        val fill = if (primary) Color.rgb(25, 89, 205) else surface
-        background = StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), rounded(appBackground, dp(12), border))
-            addState(intArrayOf(android.R.attr.state_pressed), rounded(Color.rgb(24, 65, 113), dp(12), accent))
-            addState(intArrayOf(android.R.attr.state_focused), rounded(fill, dp(12), accent))
-            addState(intArrayOf(), rounded(fill, dp(12), border))
+        isFocusable = true
+        isFocusableInTouchMode = true
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textSize = if (compact) 13f else if (primary) 16f else 15f
+        letterSpacing = 0.01f
+        minHeight = dp(if (compact) 40 else if (primary) 58 else 52)
+        setPadding(dp(18), dp(12), dp(18), dp(12))
+        val radius = if (compact) 12 else 16
+        val selector = StateListDrawable().apply {
+            addState(intArrayOf(-android.R.attr.state_enabled),
+                rounded(Color.parseColor("#0A111E"), dp(radius), border))
+            addState(intArrayOf(android.R.attr.state_pressed),
+                if (primary) gradientBg(intArrayOf(Color.parseColor("#0F766E"), Color.parseColor("#0E7490")), dp(radius), stroke = accent)
+                else rounded(Color.parseColor("#1E3A5F"), dp(radius), accent))
+            addState(intArrayOf(android.R.attr.state_focused),
+                if (primary) gradientBg(intArrayOf(Color.parseColor("#2DD4BF"), Color.parseColor("#38BDF8")), dp(radius), stroke = Color.WHITE)
+                else rounded(surfaceElevated, dp(radius), accent).apply { setStroke(dp(2), accent) })
+            addState(intArrayOf(),
+                if (primary) gradientBg(intArrayOf(Color.parseColor("#14B8A6"), Color.parseColor("#0284C7")), dp(radius))
+                else rounded(surfaceElevated, dp(radius), border))
         }
+        background = RippleDrawable(
+            ColorStateList.valueOf(Color.parseColor("#66FFFFFF")),
+            selector, null
+        )
         setTextColor(ColorStateList(
-            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(muted, textForegroundColor)
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(muted, if (primary) Color.WHITE else textForegroundColor)
         ))
+        elevation = if (primary) dp(4).toFloat() else dp(1).toFloat()
         setOnClickListener { action() }
-        parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        parent.addView(this, LinearLayout.LayoutParams(
+            if (compact && parent is LinearLayout && parent.orientation == LinearLayout.HORIZONTAL) -2 else -1, -2
+        ).apply { topMargin = if (compact && parent is LinearLayout && parent.orientation == LinearLayout.HORIZONTAL) 0 else dp(10) })
     }
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()

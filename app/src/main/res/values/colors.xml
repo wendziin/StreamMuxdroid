@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="mux_background">#070D17</color>
+    <color name="mux_surface">#111A2B</color>
+    <color name="mux_surface_elevated">#16233A</color>
+    <color name="mux_accent">#5EEAD4</color>
+    <color name="mux_accent_blue">#38BDF8</color>
+    <color name="mux_online">#6EE7B7</color>
+</resources>
