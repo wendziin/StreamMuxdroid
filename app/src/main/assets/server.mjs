@@ -318,10 +318,6 @@ function audioPriority(track, mode) {
   if (/commentary|comentario|audiodescri/.test(title) || track.disposition?.comment) return 0;
   const code = audioLanguage(track);
   if (mode === 'all') return code === 'pt-BR' ? 5 : code === 'und' ? 1 : 4;
-  // Fontes dedicadas (bestcine, froststream, etc.) frequentemente nao marcam o
-  // idioma da faixa. Trata audio nao identificado como candidato de menor
-  // prioridade em vez de descarta-lo, evitando tela vazia.
-  if (code === 'und') return 4;
   return code === mode ? 5 : 0;
 }
 
@@ -849,7 +845,7 @@ function rank(sources, language, type, officialTitle, id) {
   const episode = type === 'series' && /:(\d+):(\d+)$/.exec(id || '');
   const requestedEpisode = episode ? { season: Number(episode[1]), number: Number(episode[2]) } : null;
   const editions = new Map(sources.map(source => [source, editionMetadata(source)]));
-  const videos = sources.filter(source => source.cachedDebridVideo || !source.audioReserve).flatMap(source => source.tracks.filter(track =>
+  const videos = sources.filter(source => source.cachedDebridVideo ?? !source.audioReserve).flatMap(source => source.tracks.filter(track =>
     track.codec_type === 'video' && !track.disposition?.attached_pic &&
     [1080, 2160].includes(resolution(track)) && supportedVideoCodec(track) && !advertised4KDolbyVisionOnly(source.release || source.label, resolution(track))
   ).map(track => ({ source, track })));
