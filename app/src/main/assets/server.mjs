@@ -102,6 +102,14 @@ const manifest = {
   behaviorHints: { configurable: true, configurationRequired: false }
 };
 const streamTimeoutMs = 25000;
+const streamCardLimit = 30;
+const greenCardReserve = 8;
+const audioProviderTarget = 4;
+const strongPortugueseHint = /🇧🇷|\b(?:pt[ ._-]?br|portug[uê]s|portuguese|dub(?:lad[oa]s?)?|dual(?:[ ._-]?audio)?|brazil|brazuca|comando|bludv|mico[ ._-]?le[aã]o(?:dublado)?)\b/iu;
+const brazilianAddon = /\b(?:king[\s._-]*cine|fast[\s._-]*cine|kydra(?:[\s._-]*web)?)\b/i;
+const brazilianPlayerLabel = /\b(?:ligeirinho|bike|zap[\s._-]*zap|carnaval|pomfy|kairou|prime[\s._-]*flix|watch[\s._-]*play|embed[\s._-]*movies|rede[\s._-]*canais[\s._-]*builders)\b/i;
+const explicitBrazilianDub = /\b(?:pt[\s._-]*br|dublad[oa]s?)\b/i;
+const ptBrGroupLabel = /\bpt[\s._-]*br[ \t]+group\b/i;
 const formatList = 'matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpegts,mpeg,avi,flv,hls';
 const playback = new Map();
 const searches = new Map();
@@ -467,6 +475,19 @@ function debridOrDownload(url) {
     /(?:^|[?&])(?:magnet|infohash|torrent|debrid|provider)=/i.test(url.search);
 }
 
+function informationalStream(stream, url) {
+  if (/(?:^|\.)(?:discord\.gg|discord(?:app)?\.com)$/i.test(url.hostname)) return true;
+  const notice = /^\s*[^\p{L}\p{N}]*\s*(?:apoie\s+o\s+projeto|servidor\s+(?:do\s+)?discord|discord\s+do\s+servidor)\b/iu;
+  return [stream.name, stream.title].some(value => typeof value === 'string' && notice.test(value));
+}
+
+function descriptionBrazilianAudio(description) {
+  if (typeof description !== 'string') return false;
+  return description.split(/\r?\n/).some(line =>
+    /^[^\p{L}\p{N}]*(?:(?:audio|áudio|idiomas?)\s*[:\-]\s*)?pt[\s._-]*br\b/iu.test(line) &&
+    !ptBrGroupLabel.test(line) && !/\b(?:legendas?|legendado|subs?|subtitles?)\b/i.test(line));
+}
+
 function audioReserve(stream, release, url) {
   return !pendingDownload(stream, release) && !stream.infoHash && !debridOrDownload(url);
 }
@@ -697,7 +718,7 @@ function supportedVideoCodec(track) {
     : !/^vc-?1$/.test(codec) && ['h264', 'hevc', 'mpeg2video'].includes(codec);
 }
 
-function normalizedVideoFilename(stream) {
+function normalizedVideoFilename(stream, ignoreRegion = false) {
   const extension = '(?:mkv|mp4|m4v|mov|avi|webm|ts)';
   const complete = new RegExp('^[^<>\\r\\n]+\\.' + extension + '$', 'i');
   const embedded = new RegExp('(?:^|\\s)([^\\r\\n/\\\\]+?\\.' + extension + ')(?=$|[\\s|])', 'i');
@@ -710,36 +731,141 @@ function normalizedVideoFilename(stream) {
     try { name = decodeURIComponent(name); } catch { /* Use the original name. */ }
     name = name.split(/[\\/]/).at(-1).trim().replace(/^\s*(?:(?:torrentio|aiostreams|meteor|comet)\s*[:|–-]\s*)+/i, '');
     if (!complete.test(name)) continue;
-    const normalized = name.replace(/\.[a-z0-9]+$/i, '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const title = name.replace(/\.[a-z0-9]+$/i, '');
+    const normalized = (ignoreRegion ? withoutTitleRegion(title) : title).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     if (normalized.length >= 8 && !/^(?:video|stream|index|playlist|manifest|segment|file)(?: \d+)?$/.test(normalized)) return normalized;
   }
   return '';
 }
 
-function seriesIdentity(source) {
-  const explicit = typeof source.filename === 'string' ? source.filename.split(/[\\/]/).at(-1) : '';
-  const filename = explicit ? explicit.replace(/\.(?:mkv|mp4|m4v|mov|avi|webm|ts|m3u8)$/i, '')
-    .normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() : (source.seriesFilename || '');
-  if (!filename) return null;
-  const episode = /\b(?:s0*(\d{1,2})\s*e0*(\d{1,4})|0*(\d{1,2})x0*(\d{1,4}))\b/.exec(filename);
-  const label = (episode ? filename.slice(0, episode.index) : filename.split(/\b(?:2160p|1080p|720p|480p|web dl|bluray|hevc|h264|x264)\b/)[0]).trim();
-  const year = /\b(?:19\d{2}|20(?:0\d|1\d|2\d|3\d))\b/.exec(filename.split(/\b(?:2160p|1080p|720p|480p|web dl|bluray|hevc|h264|x264)\b/)[0])?.[0];
-  const name = label.replace(/\b(?:19\d{2}|20(?:0\d|1\d|2\d|3\d))\b/g, '').trim().replace(/\s+/g, ' ');
-  const sequel = /(?:^|\s)(?:0(\d)|(?:adventure|season|part|series|temporada)\s+(\d{1,2}))$/.exec(name);
-  return { name, year, sequel: sequel ? Number(sequel[1] || sequel[2]) : null,
-    season: episode ? Number(episode[1] || episode[3]) : null, number: episode ? Number(episode[2] || episode[4]) : null };
+function withoutTitleRegion(value) {
+  return String(value || '').replace(/(?:\(\s*(?:US|USA|UK|GB|BR|PT|CA|AU|NZ|IE|ES|MX|LATAM)\s*\)|\[\s*(?:US|USA|UK|GB|BR|PT|CA|AU|NZ|IE|ES|MX|LATAM)\s*\])/gi, ' ');
 }
 
-function compatibleSeries(video, audio) {
-  if (video.source === audio.source) return true;
+function titleCore(value) {
+  return withoutTitleRegion(value).normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '')
+    .replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    .replace(/^(?:(?:star wars|marvel(?:s| s)?|dc(?:s| s)?|tom clancy(?:s| s)|disney(?: plus)?|apple tv(?: plus)?|netflix) )+/, '')
+    .replace(/\bpart\s+(?:ii|02)\b/g, 'part 2');
+}
+
+function matchingTitleCore(a, b) {
+  return Boolean(a && b && (' ' + a + ' ').includes(' ' + b + ' ')) ||
+    Boolean(a && b && (' ' + b + ' ').includes(' ' + a + ' '));
+}
+
+function episodeIdentity(text) {
+  const episode = /\b(?:[st]0*(\d{1,2})\s*e(?:p)?0*(\d{1,4})|0*(\d{1,2})\s*x\s*0*(\d{1,4}))\b/.exec(text);
+  if (episode) return { index: episode.index, season: Number(episode[1] || episode[3]), number: Number(episode[2] || episode[4]) };
+  const pack = /\b(?:0*(\d{1,2})\s*(?:[ao]\s*)?temporada|temporada\s+0*(\d{1,2}))\b/.exec(text);
+  return pack ? { index: pack.index, season: Number(pack[1] || pack[2]), number: null } : null;
+}
+
+function seriesIdentity(source) {
+  const explicit = typeof source.filename === 'string' ? source.filename.split(/[\\/]/).at(-1) : '';
+  const title = String(source.seriesTitle || source.title || '').split(/[\r\n]/).find(line => line.trim()) || '';
+  const titleText = titleCore(title);
+  const filename = explicit ? titleCore(explicit.replace(/\.(?:mkv|mp4|m4v|mov|avi|webm|ts|m3u8)$/i, ''))
+    : (source.url && normalizedVideoFilename(source, true)) || titleText;
+  if (!filename) return null;
+  const episode = episodeIdentity(filename);
+  const titleEpisode = episodeIdentity(titleText);
+  const numbering = episode?.number != null ? episode : titleEpisode || episode;
+  const label = (episode ? filename.slice(0, episode.index) : filename.split(/\b(?:2160p|1080p|720p|480p|web dl|bluray|hevc|h264|x264)\b/)[0]).trim();
+  const year = /\b(?:19\d{2}|20(?:0\d|1\d|2\d|3\d))\b/.exec(filename.split(/\b(?:2160p|1080p|720p|480p|web dl|bluray|hevc|h264|x264)\b/)[0])?.[0];
+  const name = titleCore(label.replace(/\b(?:19\d{2}|20(?:0\d|1\d|2\d|3\d))\b/g, ''));
+  const sequel = /(?:^|\s)(?:0(\d)|(?:adventure|season|part|series|temporada)\s+(\d{1,2}))$/.exec(name);
+  return { name, year, sequel: sequel ? Number(sequel[1] || sequel[2]) : null,
+    season: numbering?.season ?? null, number: numbering?.number ?? null,
+    conflictingEpisode: episodeConflict(episode, titleEpisode) };
+}
+
+function episodeConflict(a, b) {
+  return a?.season != null && b?.season != null &&
+    (a.season !== b.season || (a.number != null && b.number != null && a.number !== b.number));
+}
+
+function sequelMarkers(value) {
+  const text = titleCore(value);
+  const markers = new Set(text.match(/\b(?:shippuden|boruto|next generations|brotherhood|part 2|reloaded|revolutions|adventure 02)\b/g) || []);
+  const suffix = /\b(kai|super|gt)$/.exec(text)?.[1];
+  if (suffix) markers.add(suffix);
+  const dragonBall = /\bdragon ball\s+(?:z\s+)?(kai|super|gt)\b/.exec(text)?.[1];
+  if (dragonBall) markers.add(dragonBall);
+  return markers;
+}
+
+function compatibleTitles(video, audio, catalogTitles, requestedEpisode) {
   const a = seriesIdentity(video.source), b = seriesIdentity(audio.source);
+  const sourceMarkers = (source, identity) => {
+    const title = String(source.seriesTitle || '').split(/[\r\n]/).find(line => line.trim());
+    const names = [identity?.name, title].filter(Boolean);
+    return new Set((names.length ? names : [source.filename || source.release || source.label]).flatMap(name => [...sequelMarkers(name)]));
+  };
+  const left = sourceMarkers(video.source, a), right = sourceMarkers(audio.source, b);
+  if (catalogTitles.length) {
+    const catalog = new Set(catalogTitles.flatMap(title => [...sequelMarkers(title)]));
+    if ([...left, ...right].some(marker => !catalog.has(marker))) return false;
+  } else if (left.size !== right.size || [...left].some(marker => !right.has(marker))) return false;
+  if (a?.conflictingEpisode || b?.conflictingEpisode || episodeConflict(a, requestedEpisode) ||
+      episodeConflict(b, requestedEpisode) || episodeConflict(a, b)) return false;
+  if (video.source === audio.source) return true;
   if (!a || !b) return true;
   if (a.year && b.year && a.year !== b.year) return false;
-  if (a.season !== null && b.season !== null && (a.season !== b.season || a.number !== b.number)) return false;
   if (a.sequel !== null && b.sequel !== null && a.sequel !== b.sequel) return false;
+  const numbered = a.sequel !== null ? a : b.sequel !== null ? b : null;
+  if (numbered?.name && catalogTitles.some(title => (' ' + titleCore(title) + ' ').includes(' ' + numbered.name + ' '))) return true;
   if ((a.sequel !== null || b.sequel !== null) && a.name && b.name && a.name !== b.name &&
       (a.name.startsWith(b.name + ' ') || b.name.startsWith(a.name + ' '))) return false;
   return true;
+}
+
+function externalReleaseMetadata(source) {
+  const label = [source.filename, source.release || source.label].filter(Boolean).join(' ')
+    .normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+    .replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ');
+  const cuts = [
+    ['unrated', /\b(?:unrated|sem censura)\b/],
+    ['extended', /\b(?:extended|versao estendida|edicao estendida)\b/],
+    ['directors', /\b(?:directors? cut|(?:versao|corte) do diretor)\b/],
+    ['theatrical', /\b(?:theatrical|versao de cinema|corte de cinema)\b/]
+  ].filter(([, pattern]) => pattern.test(label)).map(([cut]) => cut);
+  return {
+    cut: cuts.join(','),
+    regional: /\b(?:dual lat(?:am|ino)?|lat|ita|rus|hindi|cze|thepiratebay|the pirate bay)\b/.test(label),
+    clean: /\b(?:web dl|bluray|blu ray|remux|hdr ?10|dv|dovi|dolby vision)\b/.test(label)
+  };
+}
+
+function editionMetadata(source) {
+  const label = [source.filename, source.release || source.label].filter(Boolean).join(' ').toLowerCase().replaceAll('_', ' ');
+  const identity = seriesIdentity(source);
+  const titleEnd = identity?.name;
+  const tags = titleEnd ? label.replace(new RegExp('^' + titleEnd.split(' ').join('[\\W_]+'), 'iu'), '') : label;
+  const provider = [
+    ['nf', /\b(?:nf|netflix)\b/], ['amzn', /\b(?:amzn|amazon)\b/],
+    ['dsnp', /\b(?:dsnp|disney(?:[ ._-]?plus)?)\b/], ['hmax', /\b(?:hmax|(?:hbo[ ._-]?)?max)\b/],
+    ['atvp', /\b(?:atvp|apple(?:[ ._-]?tv(?:[ ._-]?plus)?)?)\b/]
+  ].find(([, pattern]) => pattern.test(tags))?.[0];
+  const medium = /\b(?:blu[ ._-]?ray|bdrip|bdremux)\b/.test(tags) ? 'bluray' :
+    /\bweb[ ._-]?dl\b/.test(tags) ? 'webdl' : undefined;
+  const group = /-([a-z0-9]{2,24})(?:\.(?:mkv|mp4|avi))?$/i.exec((source.filename || source.release || source.label || '').trim())?.[1]?.toLowerCase();
+  return { identity, provider, medium, group, filename: source.videoFilenameKey, ...externalReleaseMetadata(source) };
+}
+
+function editionAffinity(a, b, aliases) {
+  if (a === b) return 24;
+  const x = a.identity, y = b.identity;
+  if (x && y && ((x.year && y.year && x.year !== y.year) ||
+      episodeConflict(x, y))) return 0;
+  return (a.filename && a.filename === b.filename ? 10 : 0) +
+    (matchingTitleCore(x?.name, y?.name) ||
+      (aliases.some(title => matchingTitleCore(x?.name, title)) && aliases.some(title => matchingTitleCore(y?.name, title))) ? 3 : 0) +
+    (x?.year && x.year === y?.year ? 2 : 0) +
+    (x?.season != null && x.season === y?.season && x.number === y?.number ? 3 : 0) +
+    (a.provider && a.provider === b.provider ? 8 : 0) +
+    (a.medium && a.medium === b.medium && (!a.provider || !b.provider || a.provider === b.provider) ? 2 : 0) +
+    (a.group && a.group === b.group ? 2 : 0);
 }
 
 function durationTolerance(seconds) {
@@ -749,9 +875,14 @@ function durationTolerance(seconds) {
   return Math.min(45, Math.max(15, seconds * 0.005));
 }
 
-function rank(sources, language, type) {
+function rank(sources, language, type, officialTitle = [], id = '') {
+  const aliases = officialTitle.map(titleCore);
+  const episode = type === 'series' && /:(\d+):(\d+)$/.exec(id || '');
+  const requestedEpisode = episode ? { season: Number(episode[1]), number: Number(episode[2]) } : null;
+  const editions = new Map(sources.map(source => [source, editionMetadata(source)]));
   const videos = sources.filter(source => source.cachedDebridVideo || !source.audioReserve).flatMap(source => source.tracks.filter(track =>
     track.codec_type === 'video' && !track.disposition?.attached_pic &&
+    [1080, 2160].includes(resolution(track)) &&
     supportedVideoCodec(track) && !advertised4KDolbyVisionOnly(source.release || source.label, resolution(track))
   ).map(track => ({ source, track })));
   const audios = sources.flatMap(source => {
@@ -768,34 +899,66 @@ function rank(sources, language, type) {
     if (match) return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
     return source.duration;
   };
-  const candidates = videos.flatMap(video => audios.map(audio => ({
-    video, audio, duration: duration(video), difference: Math.abs(duration(audio) - duration(video))
-  })));
-  const rejected = { duration: 0, fps: 0, series: 0, other: 0 };
-  const pairs = candidates.filter(pair => {
-    if (!(pair.duration > 0 && duration(pair.audio) > 0)) { rejected.other++; return false; }
-    if (pair.difference > durationTolerance(pair.duration)) { rejected.duration++; return false; }
-    if (!compatibleFrameRates(pair.video, pair.audio)) { rejected.fps++; return false; }
-    if (type === 'series' && !compatibleSeries(pair.video, pair.audio)) { rejected.series++; return false; }
-    return true;
-  });
+  const rejected = { duration: 0, fps: 0, title: 0, edition: 0, other: 0 };
+  let candidateCount = 0;
+  const groups = videos.map(video => {
+    const videoDuration = duration(video);
+    const videoEdition = editions.get(video.source);
+    const compatible = audios.flatMap(audio => {
+      const native = video.source === audio.source;
+      const audioEdition = editions.get(audio.source);
+      const audioDuration = duration(audio);
+      candidateCount++;
+      if (!native && (videoEdition.regional || audioEdition.regional || videoEdition.cut !== audioEdition.cut)) {
+        rejected.edition++;
+        return [];
+      }
+      const difference = native ? 0 : Math.abs(audioDuration - videoDuration);
+      if (!(videoDuration > 0 && audioDuration > 0)) { rejected.other++; return []; }
+      if (!native && difference > durationTolerance(videoDuration)) {
+        rejected.duration++;
+        return [];
+      }
+      if (!native && !compatibleFrameRates(video, audio)) { rejected.fps++; return []; }
+      if (!compatibleTitles(video, audio, officialTitle, requestedEpisode)) { rejected.title++; return []; }
+      const syncConfidence = native || difference <= 1.5 ? 2 : difference <= 3.5 ? 1 : difference <= 8 ? 0 : -1;
+      const pair = { video, audio, duration: videoDuration, difference, syncConfidence, native,
+        cleanRelease: Number(videoEdition.clean) + Number(audioEdition.clean),
+        edition: editionAffinity(videoEdition, audioEdition, aliases) };
+      return [pair];
+    });
+    const prefer1080Dub = language === 'pt-BR' && videoTier(video) === 2160 &&
+      !compatible.some(pair => !pair.native && pair.audio.source.audioReserve);
+    if (prefer1080Dub) for (const pair of compatible) {
+      pair.confirmed1080Dub = !pair.audio.track.inferredLanguage &&
+        pair.audio.source.tracks.some(track => track.codec_type === 'video' &&
+          !track.disposition?.attached_pic && resolution(track) === 1080);
+    }
+    return compatible.sort((a, b) => Number(b.native) - Number(a.native) ||
+      b.syncConfidence - a.syncConfidence || Number(!!b.confirmed1080Dub) - Number(!!a.confirmed1080Dub) ||
+      b.edition - a.edition || a.difference - b.difference ||
+      b.cleanRelease - a.cleanRelease || b.audio.priority - a.audio.priority ||
+      Math.min(b.audio.track.channels || 0, 6) - Math.min(a.audio.track.channels || 0, 6));
+  }).filter(group => group.length);
+  const pairs = groups.sort((a, b) => compareRankedVideos(a[0], b[0])).flat();
   if (pairs.length === 0 && videos.length > 0 && audios.length > 0) {
     const audioCodes = [...new Set(audios.map(a => audioLanguage(a.track)))].join(',');
-    console.log('[rank-diag] type=%s videos=%d audios=%d total=%d -> 0 pares; rejeicoes: duracao=%d fps=%d series=%d outro=%d; audioCodes=%s; tol=%.1fs',
-      type, videos.length, audios.length, candidates.length, rejected.duration, rejected.fps, rejected.series, rejected.other, audioCodes,
-      durationTolerance(candidates[0]?.duration || 0));
+    console.log('[rank-diag] type=%s videos=%d audios=%d total=%d -> 0 pares; rejeicoes: duracao=%d fps=%d titulo=%d edicao=%d outro=%d; audioCodes=%s; tol=%.1fs',
+      type, videos.length, audios.length, candidateCount, rejected.duration, rejected.fps, rejected.title, rejected.edition, rejected.other, audioCodes,
+      durationTolerance(videos[0] ? duration(videos[0]) : 0));
   }
-  return pairs
-    .sort((a, b) => Number(b.difference <= 1) - Number(a.difference <= 1) ||
-      videoTier(b.video) - videoTier(a.video) ||
-      (videoTier(a.video) === 2160 ? colorPreference(b.video.source.release || b.video.source.label, b.video.track) -
-        colorPreference(a.video.source.release || a.video.source.label, a.video.track) ||
-        Number(!!b.video.source.directVideo) - Number(!!a.video.source.directVideo) : 0) ||
-      (videoTier(a.video) >= 1080 ? videoWeight(b.video.source.size) - videoWeight(a.video.source.size) : 0) ||
-      a.difference - b.difference || compareVideo(a.video, b.video) ||
-      b.audio.priority - a.audio.priority ||
-      Math.min(b.audio.track.channels || 0, 6) - Math.min(a.audio.track.channels || 0, 6) ||
-      Number(b.audio.source === b.video.source) - Number(a.audio.source === a.video.source));
+  return pairs;
+}
+
+function compareRankedVideos(a, b) {
+  const left = a.video, right = b.video;
+  const tier = videoTier(left);
+  return videoTier(right) - tier || b.syncConfidence - a.syncConfidence ||
+    (right.source.size || 0) - (left.source.size || 0) ||
+    (tier === 2160 ? colorPreference(right.source.release || right.source.label, right.track) -
+      colorPreference(left.source.release || left.source.label, left.track) : 0) ||
+    Number(!!right.source.directVideo) - Number(!!left.source.directVideo) ||
+    a.difference - b.difference || videoQuality(right) - videoQuality(left);
 }
 
 function videoTier(video) {
@@ -825,35 +988,163 @@ function pairAvailable(pair) {
   return !isQuarantined(pair.video.source.url) && !isQuarantined(pair.audio.source.url);
 }
 
-function same4KFile(a, b) {
-  const left = a.video.source;
-  const right = b.video.source;
-  const leftSize = left.displaySize || left.size;
-  const rightSize = right.displaySize || right.size;
-  return (leftSize > 0 && leftSize === rightSize) ||
-    (left.infoHash && left.infoHash === right.infoHash) ||
-    (a.duration > 0 && a.duration === b.duration);
+function sameVideoFile(a, b, allowSizeMatch = true) {
+  const left = a.video.source, right = b.video.source;
+  if (videoTier(a.video) !== videoTier(b.video)) return false;
+  const sameTrack = a.video.track.index === b.video.track.index;
+  if (sameTrack && (left.url === right.url || (!!left.infoHash && left.infoHash === right.infoHash &&
+      left.fileIndex !== undefined && left.fileIndex === right.fileIndex))) return true;
+  const sameName = !!left.videoFilenameKey && left.videoFilenameKey === right.videoFilenameKey;
+  return (sameName || allowSizeMatch) && left.size > 0 && left.size === right.size &&
+    a.duration > 0 && a.duration === b.duration &&
+    externalReleaseMetadata(left).cut === externalReleaseMetadata(right).cut;
 }
 
-function streamOptions(pairs) {
-  const seen = new Set();
-  const ultra = [];
-  let fullHD;
+function distinctVideoPairs(pairs, allowSizeMatch = true) {
+  const distinct = [];
+  for (const pair of pairs) {
+    if (pairAvailable(pair) && [2160, 1080].includes(videoTier(pair.video)) &&
+        !distinct.some(previous => sameVideoFile(previous, pair, allowSizeMatch))) distinct.push(pair);
+  }
+  return distinct;
+}
+
+const cardSyncStates = { incompatible: 0, pending: 1, confirmed: 2, native: 3 };
+
+function cardSyncState(pair) {
+  if (pair.native) {
+    const code = audioLanguage(pair.audio.track);
+    return code === 'pt-BR' || code === 'und' ? cardSyncStates.native : cardSyncStates.pending;
+  }
+  return pair.syncConfidence >= 2 ? cardSyncStates.confirmed : cardSyncStates.pending;
+}
+
+function finalCardEligible(pair) {
+  const { source, track } = pair.video;
+  const capture = /\b(?:hd[ ._-]?)?(?:cam(?:rip)?|telesync|telecine)\b|\b(?:hdts|hdtc)\b|(?:^|[\s[.(])(?:ts|tc|sd)(?=$|[\s\]).])/i;
+  return [1080, 2160].includes(resolution(track)) && supportedVideoCodec(track) &&
+    !track.disposition?.attached_pic && !capture.test(source.release || source.label || '');
+}
+
+function cardHdr({ video: { source, track } }) {
+  const label = source.release || source.label || '';
+  const hdr = track.color_transfer === 'smpte2084' || hdrLabel.test(label);
+  const dv = dolbyVisionLabel.test(label) ||
+    track.side_data_list?.some(item => /DOVI|Dolby Vision/i.test(item.side_data_type));
+  return hdr ? (dv ? 2 : 1) : 0;
+}
+
+function cardAudioQuality({ audio: { source, track } }) {
+  const atmos = /\batmos\b/i.test([track.profile, track.tags?.title].join(' ')) ||
+    /\batmos\b/i.test(source.release || source.label || '');
+  return atmos ? 2 : (track.channels >= 6 ? 1 : 0);
+}
+
+function compareCardAudio(a, b) {
+  return b.syncConfidence - a.syncConfidence || Number(!!b.confirmed1080Dub) - Number(!!a.confirmed1080Dub) ||
+    a.difference - b.difference ||
+    cardAudioQuality(b) - cardAudioQuality(a) || b.edition - a.edition ||
+    (b.cleanRelease || 0) - (a.cleanRelease || 0);
+}
+
+function compareFinalCards(a, b) {
+  const nativeBrazilian = pair => Number(pair.native && ['pt-BR', 'und'].includes(audioLanguage(pair.audio.track)));
+  return videoTier(b.video) - videoTier(a.video) || nativeBrazilian(b) - nativeBrazilian(a) ||
+    b.syncConfidence - a.syncConfidence ||
+    cardHdr(b) - cardHdr(a) || compareCardAudio(a, b) || compareRankedVideos(a, b);
+}
+
+function balancedFinalCards(ranked, confirmed, limit) {
+  // All confirmed external pairs outrank the tier quotas; native cards retain
+  // their normal green reserve with any remaining space.
+  const selected = new Set(ranked.filter(pair => cardSyncState(pair) === cardSyncStates.confirmed).slice(0, limit));
+  for (const pair of ranked.filter(pair => confirmed.has(pair))) {
+    if (selected.size >= Math.min(limit, greenCardReserve)) break;
+    selected.add(pair);
+  }
+  const targetPerTier = Math.floor(limit / 2);
+  for (const tier of [2160, 1080]) {
+    const reserved = [...selected].filter(pair => videoTier(pair.video) === tier).length;
+    const available = ranked.filter(pair => videoTier(pair.video) === tier && !selected.has(pair));
+    const count = Math.min(limit - selected.size, Math.max(0, targetPerTier - reserved));
+    for (const pair of available.slice(0, count)) selected.add(pair);
+  }
+  for (const pair of ranked) {
+    if (selected.size >= limit) break;
+    selected.add(pair);
+  }
+  return ranked.filter(pair => selected.has(pair));
+}
+
+function streamOptions(pairs, limit = streamCardLimit) {
+  const finalList = limit === streamCardLimit;
+  if (finalList) pairs = pairs.filter(finalCardEligible);
+  const states = new Map(finalList ? pairs.map(pair => [pair, cardSyncState(pair)]) : []);
+  const confirmed = new Set(finalList ? pairs.filter(pair => states.get(pair) >= cardSyncStates.confirmed) : []);
+  const compare = finalList
+    ? (a, b) => states.get(b) - states.get(a) || compareFinalCards(a, b)
+    : compareRankedVideos;
+  const bestByTrack = new Map();
   for (const pair of pairs) {
     if (!pairAvailable(pair)) continue;
-    const tier = videoTier(pair.video);
-    if ((tier !== 2160 && tier !== 1080) || (tier === 2160 && ultra.length >= 2) ||
-        (tier === 1080 && fullHD)) continue;
-    if (tier === 2160 && ultra.some(option => same4KFile(option.pair, pair))) continue;
-    const videoKey = videoFingerprint(pair.video);
-    if (seen.has(videoKey)) continue;
-    seen.add(videoKey);
-    const option = { pair, tier, videoKey, ordinal: tier === 2160 ? ultra.length : 0 };
-    if (tier === 2160) ultra.push(option);
-    else fullHD = option;
-    if (ultra.length === 2 && fullHD) break;
+    const key = videoFingerprint(pair.video);
+    const previous = bestByTrack.get(key);
+    const preferred = finalList && previous &&
+      (states.get(previous) - states.get(pair) ||
+        Number(previous.native) - Number(pair.native) || compareCardAudio(pair, previous)) < 0;
+    if (!previous || preferred) bestByTrack.set(key, pair);
   }
-  return fullHD ? [...ultra, fullHD] : ultra;
+  const ranked = [...bestByTrack.values()];
+  ranked.sort(compare);
+  const distinct = distinctVideoPairs(ranked, !finalList).sort(compare);
+  const ultra = distinct.filter(pair => videoTier(pair.video) === 2160).slice(0, 2);
+  const [primary, ...fullHD] = distinct.filter(pair => videoTier(pair.video) === 1080);
+  const backup = fullHD.find(pair => lightFullHD(pair) && pair.syncConfidence === fullHD[0]?.syncConfidence) || fullHD[0];
+  const extras = fullHD.filter(pair => pair !== backup).slice(0, 2 - ultra.length);
+  const selected = finalList
+    ? balancedFinalCards(distinct, confirmed, limit)
+    : [...ultra, primary, backup, ...extras].filter(Boolean);
+  const usedTracks = new Set(), usedAddons = new Set();
+  const choices = selected.map(primaryPair =>
+    pairs.filter(pair => pairAvailable(pair) && videoFingerprint(pair.video) === videoFingerprint(primaryPair.video) &&
+      states.get(pair) === states.get(primaryPair) &&
+      pair.native === primaryPair.native && pair.syncConfidence === primaryPair.syncConfidence &&
+      (!finalList || !!pair.confirmed1080Dub === !!primaryPair.confirmed1080Dub))
+      .sort(finalList ? compareCardAudio : (a, b) => b.edition - a.edition || a.difference - b.difference));
+  const byProvider = new Map();
+  function reserveProvider(index, visited) {
+    for (const pair of choices[index]) {
+      const provider = pair.audio.source.addonHost;
+      if (!provider || visited.has(provider)) continue;
+      visited.add(provider);
+      const previous = byProvider.get(provider);
+      if (!previous || reserveProvider(previous.index, visited)) {
+        byProvider.set(provider, { index, pair });
+        return true;
+      }
+    }
+    return false;
+  }
+  if (limit === streamCardLimit) {
+    for (let index = 0; index < selected.length && byProvider.size < audioProviderTarget; index++) {
+      reserveProvider(index, new Set());
+    }
+  }
+  const reserved = new Map([...byProvider.values()].map(({ index, pair }) => [index, pair]));
+  for (const provider of byProvider.keys()) usedAddons.add(provider);
+  return selected.map((primaryPair, index) => {
+    const videoKey = videoFingerprint(primaryPair.video);
+    const diversity = pair => Number(!usedTracks.has(audioCardKey(pair.audio))) * 2 +
+      Number(!usedAddons.has(pair.audio.source.addonHost));
+    const pair = reserved.get(index) || choices[index].sort((a, b) => diversity(b) - diversity(a))[0] || primaryPair;
+    usedTracks.add(audioCardKey(pair.audio));
+    usedAddons.add(pair.audio.source.addonHost);
+    return { pair, tier: videoTier(pair.video), videoKey, ordinal: index < ultra.length ? index : 0 };
+  });
+}
+
+function audioCardKey(audio) {
+  return createHash('sha256').update(JSON.stringify([audio.source.url, audio.track.index])).digest('hex').slice(0, 16);
 }
 
 function playbackPairs(pairs, identity) {
@@ -861,15 +1152,15 @@ function playbackPairs(pairs, identity) {
     audioPriority(pair.audio.track, identity.audioMode || selectedAudioMode(config)) > 0 && [1080, 2160].includes(videoTier(pair.video)));
   if (identity.tier === undefined) return selectFallback(available);
   const sameTier = available.filter(pair => videoTier(pair.video) === identity.tier);
-  const first = sameTier.find(pair => videoFingerprint(pair.video) === identity.videoKey);
-  const options = streamOptions(available).filter(option =>
-    identity.tier === 2160 || option.tier === identity.tier);
-  const ordered = [first, ...options.map(option => option.pair), ...sameTier].filter(Boolean);
-  return selectFallback([...new Set(ordered)]);
+  const sameVideo = sameTier.filter(pair => videoFingerprint(pair.video) === identity.videoKey);
+  const first = sameVideo[0];
+  const eligible = identity.tier === 2160 ? available : sameTier;
+  const options = distinctVideoPairs([first, ...streamOptions(eligible, 4).map(option => option.pair), ...eligible].filter(Boolean));
+  return selectFallback([...new Set([first, ...options.flatMap(option => eligible.filter(pair => sameVideoFile(option, pair)))].filter(Boolean))]);
 }
 
 function addonRole(host) {
-  if (/^fenixflix(?:[.-]|$)/i.test(host)) return 'fenix';
+  if (/^fenix(?:flix|hub)(?:[.-]|$)/i.test(host) || /(?:^|\.)fenixhub\.online$/i.test(host)) return 'fenix';
   if (host === 'torrentio.strem.fun' || /^torrentio(?:[.-]|$)/i.test(host)) return 'torrentio';
   if (/^comet(?:[.-]|$)/i.test(host)) return 'comet';
   if (/^aiostreams(?:[.-]|$)/i.test(host)) return 'proxy';
@@ -953,9 +1244,46 @@ async function vodAudio(type, id, settings, deadline) {
   }
 }
 
+async function catalogTitle(type, id, addons, deadline) {
+  const key = id.replace(/:\d+:\d+$/, '');
+  const signal = AbortSignal.any([deadline, AbortSignal.timeout(2000)]);
+  const endpoints = /^tt\d+$/.test(key)
+    ? [new URL('https://v3-cinemeta.strem.io/meta/' + type + '/' + key + '.json')]
+    : addons.slice(0, 4).map(value => {
+      const url = new URL(manifestURL(value));
+      url.pathname = url.pathname.replace(/manifest\.json$/, 'meta/' + type + '/' + encodeURIComponent(key) + '.json');
+      return url;
+    });
+  try {
+    return await Promise.any(endpoints.map(async url => {
+      const { meta } = await upstream(url, signal);
+      if (meta?.id !== key || typeof meta.name !== 'string' || !meta.name.trim()) throw new Error('Título indisponível');
+      const titles = [meta.name];
+      for (const field of [meta.aliases, meta.aka]) {
+        const entries = Array.isArray(field) ? field : typeof field === 'string' ? [field] :
+          field && typeof field === 'object' ? Object.values(field) : [];
+        for (const entry of entries.slice(0, 64)) {
+          const title = typeof entry === 'string' ? entry : entry?.title || entry?.name;
+          if (typeof title === 'string' && title.trim() && title.length <= 300) titles.push(title.trim());
+        }
+      }
+      return [...new Set(titles.map(title => title.trim()))];
+    }));
+  } catch { return []; }
+}
+
+function addonStreamURL(manifest, type, id) {
+  const url = new URL(manifestURL(manifest));
+  const resource = 'stream/' + type + '/' + encodeURIComponent(id) + '.json';
+  return new URL(url.origin + url.pathname.slice(0, -'manifest.json'.length) + resource + url.search);
+}
+
 async function findSources(type, id, settings, budget = 9500, early = true, onProgress) {
   const started = Date.now();
   const deadline = AbortSignal.timeout(budget);
+  let officialTitle = [], catalogReady = false;
+  const catalog = catalogTitle(type, id, settings.addons, deadline)
+    .then(title => { officialTitle = title; }).catch(() => {}).finally(() => { catalogReady = true; });
   const controller = new AbortController();
   const seen = new Set();
   // Papel da fonte: escolha manual do painel (video/audio) ou heurística pelo host.
@@ -1002,7 +1330,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
       if (settled) return;
       // Com pares suficientes ja sondados, para de abrir sondagens novas e deixa o lote drenar.
       if (active && upstreamCount === settings.addons.length &&
-          rank(verified, settings.language, type).length >= 3) return;
+          rank(verified, settings.language, type, officialTitle, id).length >= 3) return;
       const direct = queues.filter(queue => queue.role !== 'proxy');
       const awaitingLibrary = queues.some(queue => queue.role === 'proxy' && !queue.loaded);
       const largeBatchLimit = awaitingLibrary ? largeLimit - 2 : largeLimit;
@@ -1114,7 +1442,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
             pendingPreferred.delete(stream);
             if (settled) return;
             if (early) {
-              const pairs = rank(verified, settings.language, type);
+              const pairs = rank(verified, settings.language, type, officialTitle, id);
               const best = pairs[0];
               if (best) {
                 const waitingForHeavy = upstreamCount < queues.length || pendingHeavy.size > 0 ||
@@ -1145,8 +1473,11 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
 
     for (const [index, configuredManifest] of settings.addons.entries()) {
       const queue = queues[index];
-      const url = new URL(manifestURL(configuredManifest));
-      url.pathname = url.pathname.replace(/manifest\.json$/, 'stream/' + type + '/' + encodeURIComponent(id) + '.json');
+      const configuredName = settings.sources?.find(source => source.url === configuredManifest)?.name || '';
+      const brazilianSource = brazilianAddon.test(queue.host) || brazilianAddon.test(configuredName);
+      const audioDonor = brazilianSource || queue.role === 'fenix' || queue.role === 'audio' ||
+        /\b(?:froststream|brasil[ ._-]*rd|iracemaflix|mico[ ._-]*le[aã]o)\b/iu.test(queue.host + ' ' + configuredName);
+      const url = addonStreamURL(configuredManifest, type, id);
       const addonStarted = Date.now();
       upstream(url, deadline)
         .then(data => {
@@ -1163,7 +1494,14 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
             if (/\bvc[\s._-]*1\b/i.test(label + ' ' + filename)) continue;
             try {
               const parsedURL = sourceURL(stream.url);
+              if (informationalStream(stream, parsedURL)) continue;
               const url = parsedURL.href;
+              if (pendingDownload(stream, release) || /\.torrent$/i.test(parsedURL.pathname)) { rejectedCache++; continue; }
+              const descriptionAudioHint = descriptionBrazilianAudio(stream.description);
+              const ptBrGroup = ptBrGroupLabel.test(stream.description || '');
+              const brazilianAudioHint = descriptionAudioHint ||
+                explicitBrazilianDub.test([stream.name, stream.title, filename].join(' ')) ||
+                (brazilianSource && brazilianPlayerLabel.test(release) && !dubbedAudioHint.test(release));
               const cached = announcedCached(stream, release);
               const reserve = !cached && audioReserve(stream, release, parsedURL);
               const otherDebridVideo = additionalCachedVideo(stream, release, parsedURL);
@@ -1173,18 +1511,30 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
                 /\[(?:TB|TorBox)\s*\+?\]|\btorbox\b/i.test(release) ||
                 /(?:^|\.)torbox\.app$/i.test(parsedURL.hostname) ||
                 /(?:^|\/)torbox(?:\/|$)/i.test(parsedURL.pathname)));
+              const preferredAudio = audioDonor || reserve || brazilianAudioHint ||
+                portugueseHint.test(release) || dubbedAudioHint.test(release);
+              const strongPortuguese = brazilianAudioHint || ptBrGroup || strongPortugueseHint.test(release);
+              const videoFilenameKey = normalizedVideoFilename({ url, filename, title: stream.title, description: stream.description });
 
               if (isQuarantined(url)) continue;
               const headers = inputHeaders(stream);
               const identity = JSON.stringify([url, headers]);
               if (seen.has(identity)) continue;
               seen.add(identity);
-              batch.push({ url, headers, label, release, seriesFilename: normalizedVideoFilename({ url, filename, title: stream.title, description: stream.description }), filename: typeof filename === 'string' ? filename : '', audioReserve: reserve, cachedDebridVideo, videoOnly, addonHost: queue.host, addonManifest: configuredManifest, size: advertisedSize(stream, label) || displaySizeFromAddon(label),
+              batch.push({ url, headers, label, release,
+                videoFilenameKey: videoFilenameKey,
+                seriesFilename: videoFilenameKey,
+                filename: typeof filename === 'string' ? filename : '',
+                seriesTitle: typeof stream.title === 'string' ? stream.title.slice(0, 512) : '',
+                audioReserve: reserve, cachedDebridVideo, videoOnly, audioDonor,
+                addonHost: queue.host, addonManifest: configuredManifest, size: advertisedSize(stream, label) || displaySizeFromAddon(label),
                 resolutionHint: tier,
+                fileIndex: Number.isSafeInteger(stream.fileIdx) && stream.fileIdx >= 0 ? stream.fileIdx : undefined,
                 libraryPriority: queue.role === 'proxy' && torBoxLibrary(release),
                 cachePriority: torBoxLibrary(release) ? 2 : Number(immediateCacheLabel(release)),
                 infoHash: typeof stream.infoHash === 'string' ? stream.infoHash.trim().toLowerCase() : '',
-                preferredAudio: reserve || queue.role === 'audio' || queue.role === 'fenix' || portugueseHint.test(release) || dubbedAudioHint.test(release),
+                brazilianAudioHint, ptBrGroup, descriptionBrazilianAudio: descriptionAudioHint,
+                preferredAudio, strongPortuguese,
                 directVideo: ['video', 'torrentio', 'comet'].includes(queue.role) && addonRole(new URL(url).hostname) !== 'proxy',
                 preferredVideo: ['video', 'torrentio', 'comet'].includes(queue.role) &&
                   resolutionHint(label + ' ' + filename) >= 1080 });
@@ -1226,14 +1576,15 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
     if (!settings.addons.length) resolve();
   });
   controller.abort();
-  let pairs = rank(verified, settings.language, type);
+  if (!deadline.aborted && !catalogReady) await catalog;
+  let pairs = rank(verified, settings.language, type, officialTitle, id);
   if (settings.vodM3u && !deadline.aborted &&
       !pairs.some(pair => [1080, 2160].includes(videoTier(pair.video))) &&
       verified.some(source => source.cachedDebridVideo && source.tracks.some(track =>
         track.codec_type === 'video' && [1080, 2160].includes(resolution(track)) && supportedVideoCodec(track)))) {
     const audio = await vodAudio(type, id, settings, deadline);
     if (audio.length) {
-      pairs = rank([...verified, ...audio], settings.language, type);
+      pairs = rank([...verified, ...audio], settings.language, type, officialTitle, id);
       onProgress?.(pairs);
     }
   }
