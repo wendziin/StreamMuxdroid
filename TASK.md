@@ -35,7 +35,7 @@ de áudio, buffer e demais melhorias locais. Depois, buildar via GitHub Actions 
 - [x] Portar seleção de cartões (`streamOptions`, `finalCardEligible`, `balancedFinalCards`)
 - [x] Portar melhorias de parsing/ordenação em `findSources` e texto do perfil no configure.html
 - [x] Validar sintaxe e funções isoladas
-- [ ] Commit, push, disparar workflow e baixar APK para armazenamento interno
+- [x] Commit, push, disparar workflow e baixar APK para armazenamento interno
 
 ## Log
 ### 2026-12-15
@@ -46,6 +46,11 @@ de áudio, buffer e demais melhorias locais. Depois, buildar via GitHub Actions 
 - `node ~/scratchpad/test-search-port.cjs` → 6/6 ok:
   `rank only uses 1080/2160 videos`, `720p source excluded`, `different episodes do not pair`,
   `CAM release excluded from final cards`, `balanced cards 2x2160 + 2x1080`, `editionMetadata detects cut and medium`; `ALL TESTS PASSED`, exit 0.
+- `git commit` → `2673a8f Portar melhorias de busca e ranking de fontes do upstream`; `git push origin main` → `a985308..2673a8f main -> main`, push-exit:0.
+- `gh workflow run build-apk.yml -f architecture=universal -f distribution=preview` → run `https://github.com/wendziin/StreamMuxdroid/actions/runs/49676441729`, headSha `2673a8f`.
+- `gh run watch 49676441729 --exit-status` → `✓ apk in 2m46s`, `✓ Assemble and verify APK`, `status: completed`, `conclusion: success`, watch-exit:0.
+- `gh run download 49676441729` → `MeuStreamMux-v1.2.0-universal-preview.apk` (150.163.136 bytes); artifact sha256 `27447abe764852b3095bccf2c5e8f9ca7216fb47421aa2fecbf47f94ca4456b6`.
+- Cópia para armazenamento interno: `~/storage/downloads/MeuStreamMux-v1.2.0-universal-preview-busca-fontes.apk` (144M, sha256 idêntico ao artifact), exit 0.
 
 ## Unverified / Pending
 - Execução real no aparelho com suas fontes (addons Debrid/fontes de áudio) não testada localmente — verificar no APK gerado.
@@ -58,5 +63,8 @@ de áudio, buffer e demais melhorias locais. Depois, buildar via GitHub Actions 
 | Harness de teste sem `cardSyncStates` | constante não incluída na extração do teste | incluída na lista de constantes | `ALL TESTS PASSED`, exit 0 |
 
 ## Current State
-Implementado e verificado por sintaxe (`node --check` exit 0) e testes isolados (6/6). Player, sync,
-buffer e scheduler de sondagem locais preservados. Build/APK em andamento/registrado abaixo.
+CONCLUÍDO e verificado no Actions: commit `2673a8f` pushado, run `49676441729` success
+(2m46s, `Assemble and verify APK` OK), APK baixado com SHA-256 conferido e copiado para
+`/storage/emulated/0/Download/MeuStreamMux-v1.2.0-universal-preview-busca-fontes.apk` (144M).
+Player, sincronia de áudio, buffer e scheduler de sondagem locais preservados. Falta apenas a
+validação funcional no aparelho com as suas fontes reais (comparar a lista de resultados e a reprodução).
