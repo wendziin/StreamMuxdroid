@@ -1331,7 +1331,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
   let drainingHeavy = false;
   let largeStarted = 0;
   let heavyFullHDStarted = 0;
-  const largeLimit = 3;
+  const largeLimit = 8;
   await new Promise(resolve => {
     const finish = () => { settled = true; resolve(); };
     deadline.addEventListener('abort', () => {
@@ -1364,7 +1364,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
           b.stream.size - a.stream.size);
       const library = priority.filter(({ stream }) => stream.libraryPriority);
       const heavyCandidates = readyCandidates.filter(({ stream }) => heavyVideo(stream));
-      if (!candidates.length) {
+      if (!candidates.length || (!readyCandidates.length && !active && upstreamCount === settings.addons.length)) {
         if (!active && upstreamCount === settings.addons.length) finish();
         return;
       }
@@ -1533,29 +1533,19 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
                   resolutionHint(label + ' ' + filename) >= 1080 });
             } catch { /* Invalid stream URL. */ }
           }
-          const total = settings.candidateQuota ?? Math.max(6, queues.length * 2);
-          const quota = Math.max(1, Math.floor(total / queues.length) + Number(index < total % queues.length));
           const audioHint = stream => {
             const text = stream.release.normalize('NFD').replace(/\p{Diacritic}/gu, '');
             if (settings.language === 'pt-BR' && /\b(?:pt[ ._-]?br|portugues|brazil|brasil|dublad[oa]|dual|nacional)\b/i.test(text)) return 2;
             return Number(stream.preferredAudio);
           };
           const audioFirst = (a, b) => audioHint(b) - audioHint(a);
-          const reserves = batch.filter(stream => stream.audioReserve).sort(audioFirst).slice(0, Math.max(1, quota));
-          const primary = batch.filter(stream => !stream.audioReserve);
-          queue.pending = selectProbeCandidates(primary, quota);
-          const preferredAudio = [...primary].sort(audioFirst);
-          const limited = [...new Set([...queue.pending.filter(heavyVideo), ...preferredAudio.slice(0, quota),
-            ...queue.pending].filter(Boolean))].slice(0, quota * 2);
-          const extraFullHD = early ? primary.filter(heavyFullHD).sort((a, b) => b.size - a.size)
-            .slice(0, Math.max(quota, 4)) : [];
-          const immediate = primary.filter(stream => stream.cachePriority)
-            .sort((a, b) => b.cachePriority - a.cachePriority ||
-              b.resolutionHint - a.resolutionHint || b.size - a.size)
-            .slice(0, quota * 2);
-          const library = primary.filter(stream => stream.libraryPriority);
-          const addonAudio = [...reserves, ...preferredAudio].sort(audioFirst)[0];
-          queue.pending = [...new Set([addonAudio, preferredAudio[0], ...library, ...extraFullHD, ...immediate, ...limited, ...reserves].filter(Boolean))];
+          // Como no upstream, enfileira todos os candidatos (mix 4K/1080 + audios);
+          // o scheduler local continua limitando lote/prazo e dando prioridade aos
+          // candidatos preferidos, mas nao descarta addons inteiros pela cota.
+          const videos = batch.filter(stream => stream.cachedDebridVideo);
+          const audios = batch.filter(stream => stream.preferredAudio || stream.strongPortuguese).sort(audioFirst);
+          const ordered = [...new Set([...mixResolutions(videos), ...videos, ...audios].filter(Boolean))];
+          queue.pending = settings.candidateQuota ? ordered.slice(0, settings.candidateQuota) : ordered;
           console.log('[addon] %s [%s] HTTP 200: %d resultados, %d URLs novas, %d selecionadas, %d ms',
             url.hostname, queue.role, streams.length, batch.length, queue.pending.length, Date.now() - addonStarted);
         })
