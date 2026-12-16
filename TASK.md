@@ -62,7 +62,7 @@ o addon de áudio Sessao-Fechada CineBiel.
 - [x] Corrigir aceitação/classificação, cota por addon, identidade de episódio e CineBiel
 - [x] Validar com harness nos streams reais dos 12 addons
 - [x] Adicionar Sessao-Fechada CineBiel como fonte `audio` no painel
-- [ ] Commit, push, buildar APK no Actions e baixar para armazenamento interno
+- [x] Commit, push, buildar APK no Actions e baixar para armazenamento interno
 
 ## Log
 ### 2026-12-15
@@ -97,9 +97,13 @@ o addon de áudio Sessao-Fechada CineBiel.
 - CineTorrent: `/catalog/movie/top_movies.json` 200 34376 bytes; `/stream/movie/tt7126948.json`
   → streams só com `infoHash`, sem `url`; `/stream/movie/tt0816692.json` → `{"streams":[]}`.
 - `POST http://192.168.0.4:7000/api/config` (inclui CineBiel `role=audio`, id `f8062377523d870fadc3d65bfa33d742`) → `HTTP 200`; GET seguinte → `addons: 12 sources: 12`, `CineBiel in addons: True`, exit 0.
+- `git commit` → `82c1456 Garantir compatibilidade com os addons do painel e CineBiel`; `git push origin main` → `e486d0a..82c1456 main -> main`, push exit 0.
+- `gh workflow run build-apk.yml -f architecture=universal -f distribution=preview` → run `https://github.com/wendziin/StreamMuxdroid/actions/runs/49689702551`, headSha `82c1456`.
+- `gh run watch 49689702551 --exit-status` → `✓ apk in 2m16s`, `✓ Assemble and verify APK`, `status: completed`, `conclusion: success`, WATCH_EXIT:0.
+- `gh run download 49689702551` → `MeuStreamMux-v1.2.0-universal-preview.apk` (150.163.456 bytes), `ARTIFACT_SHA=10dcc5cf720c6eea00999e60054bdc5f5e71d8ac2c3615c0ce4263948fa0b271`.
+- Cópia para armazenamento interno: `~/storage/downloads/MeuStreamMux-v1.2.0-universal-preview-compat-addons.apk` (144M) + `.sha256`; `sha256sum` do arquivo copiado = `10dcc5cf720c6eea00999e60054bdc5f5e71d8ac2c3615c0ce4263948fa0b271` (idêntico ao artifact), exit 0.
 
 ## Unverified / Pending
-- Build/APK desta rodada de compatibilidade ainda pendente (workflow a disparar).
 - Execução real no aparelho com os 12 addons (incluindo CineBiel) não testada localmente — verificar no APK gerado.
 - CineTorrent retorna apenas `infoHash` sem URL / vazio para alguns títulos (limitação do addon; não há player torrent no app).
 - Bestcine P2P retorna streams sem `url` (limitação do addon).
@@ -123,4 +127,4 @@ rodada de compatibilidade com os 12 addons do painel: parser corrigido (aceitaç
 cota mínima por addon, episódio `T01·E01`/`T01 EP01`/pacote com `s1e1`), CineBiel adicionado como
 fonte `audio` no painel (`HTTP 200`, 12/12 fontes) e validado localmente com `node --check` +
 `6/6` testes + `42/42` checks com streams reais. Player, sincronia de áudio, buffer e scheduler de
-sondagem locais preservados. Falta buildar o APK desta rodada via GitHub Actions e baixá-lo.
+sondagem locais preservados. Build desta rodada concluído e verificado no Actions: run `49689702551` success (2m16s), APK copiado para `/storage/emulated/0/Download/MeuStreamMux-v1.2.0-universal-preview-compat-addons.apk` (144M, SHA-256 `10dcc5cf720c6eea00999e60054bdc5f5e71d8ac2c3615c0ce4263948fa0b271`). Falta apenas a validação funcional no aparelho com os 12 addons.
