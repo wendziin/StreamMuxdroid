@@ -104,6 +104,7 @@ const manifest = {
 const streamTimeoutMs = 25000;
 const streamCardLimit = 30;
 const greenCardReserve = 8;
+const early4KTarget = 3;
 const audioProviderTarget = 4;
 const strongPortugueseHint = /🇧🇷|\b(?:pt[ ._-]?br|portug[uê]s|portuguese|dub(?:lad[oa]s?)?|dual(?:[ ._-]?audio)?|brazil|brazuca|comando|bludv|mico[ ._-]?le[aã]o(?:dublado)?)\b/iu;
 const brazilianAddon = /\b(?:king[\s._-]*cine|fast[\s._-]*cine|kydra(?:[\s._-]*web)?|cinebiel|sess[aã]o[\s._-]*fechada)\b/i;
@@ -1340,9 +1341,6 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
     }, { once: true });
     function pump() {
       if (settled) return;
-      // Com pares suficientes ja sondados, para de abrir sondagens novas e deixa o lote drenar.
-      if (active && upstreamCount === settings.addons.length &&
-          rank(verified, settings.language, type, officialTitle, id).length >= 3) return;
       const direct = queues.filter(queue => queue.role !== 'proxy');
       const awaitingLibrary = queues.some(queue => queue.role === 'proxy' && !queue.loaded);
       const largeBatchLimit = awaitingLibrary ? largeLimit - 2 : largeLimit;
@@ -1455,28 +1453,9 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
             if (settled) return;
             if (early) {
               const pairs = rank(verified, settings.language, type, officialTitle, id);
-              const best = pairs[0];
-              if (best) {
-                const waitingForHeavy = upstreamCount < queues.length || pendingHeavy.size > 0 ||
-                  queues.some(queue => queue.pending.some(heavyFullHD));
-                const options = streamOptions(pairs);
-                const fullHD = options.find(option => option.tier === 1080);
-                const onlyProxy4K = options.some(option => option.tier === 2160 && !option.pair.video.source.directVideo);
-                const preferredQueued = queues.some(queue => queue.pending.some(stream =>
-                  (!fullHD && stream.resolutionHint === 1080) ||
-                  (onlyProxy4K && stream.directVideo && stream.resolutionHint === 2160)));
-                const waitingForPreferred = (!fullHD || onlyProxy4K) &&
-                  (upstreamCount < queues.length || pendingPreferred.size > 0 || preferredQueued);
-                onProgress?.(pairs);
-                const waitingFor4K = videoTier(best.video) === 1080 && pending4K.size > 0;
-                const waitingForLibrary = awaitingLibrary || pendingLibrary.size > 0 ||
-                  queues.some(queue => queue.pending.some(stream => stream.libraryPriority &&
-                    budgetAvailable(stream, largeLimit)));
-                const waitingForAddonProbe = queues.some(queue => !queue.loaded || (!queue.probed && queue.pending.length));
-                if (!waitingForAddonProbe && !waitingForLibrary && !waitingFor4K && !waitingForPreferred && !(waitingForHeavy && fullHD && lightFullHD(fullHD.pair)) &&
-                    options.length >= 3 && upstreamCount === queues.length && !active &&
-                    !queues.some(queue => queue.pending.some(candidate => candidate.audioReserve || candidate.preferredAudio))) finish();
-              }
+              const ready = upstreamCount === queues.length && !active &&
+                !queues.some(queue => queue.pending.length);
+              onProgress?.(pairs, ready);
             }
             pump();
           });
@@ -3061,20 +3040,22 @@ const server = http.createServer(async (req, res) => {
             resolve(preview);
           }, Math.max(0, streamTimeoutMs - (Date.now() - requestedAt)));
         });
-        const discovery = findSources(type, id, settings, 60000, true, pairs => {
+        const discovery = findSources(type, id, settings, 60000, true, (pairs, ready) => {
           preview = pairs;
-          // Responde cedo apenas quando já existe ao menos um par que de fato
-          // aparecerá na resposta (áudio PT-BR elegível e visível no perfil),
-          // evitando a tela vazia que exigia reload manual. A descoberta
-          // continua em background e atualiza o cache com mais opções.
+          // Responde quando a descoberta terminou ou ja ha 4K suficiente com
+          // diversidade de provedores de audio (mesmo criterio do upstream),
+          // para a primeira resposta nao sair com apenas 2 cartoes.
           const eligibleNow = pairs.filter(pair => pairAvailable(pair) &&
             audioPriority(pair.audio.track, selectedAudioMode(config)) > 0);
           let visibleNow = visiblePairs(eligibleNow, config.profile);
           if (!visibleNow.length && eligibleNow.length) visibleNow = profileFallbackPairs(eligibleNow, config.profile);
-          const hasVisibleNow = streamOptions(visibleNow).length > 0;
-          if (hasVisibleNow && !earlyResolved) {
+          const optionsNow = streamOptions(visibleNow);
+          const diverse = settings.language !== 'pt-BR' ||
+            new Set(optionsNow.map(option => option.pair.audio.source.addonHost)).size >= audioProviderTarget;
+          const complete = optionsNow.filter(option => option.tier === 2160).length >= early4KTarget && diverse;
+          if (optionsNow.length && (ready || complete) && !earlyResolved) {
             earlyResolved = true;
-            setTimeout(() => resolveEarly(preview), 2000);
+            resolveEarly(preview);
           }
           if (passedDeadline && searches.get(identifier) === entry) entry.result = Promise.resolve(pairs);
         });
