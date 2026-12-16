@@ -106,7 +106,7 @@ const streamCardLimit = 30;
 const greenCardReserve = 8;
 const audioProviderTarget = 4;
 const strongPortugueseHint = /🇧🇷|\b(?:pt[ ._-]?br|portug[uê]s|portuguese|dub(?:lad[oa]s?)?|dual(?:[ ._-]?audio)?|brazil|brazuca|comando|bludv|mico[ ._-]?le[aã]o(?:dublado)?)\b/iu;
-const brazilianAddon = /\b(?:king[\s._-]*cine|fast[\s._-]*cine|kydra(?:[\s._-]*web)?)\b/i;
+const brazilianAddon = /\b(?:king[\s._-]*cine|fast[\s._-]*cine|kydra(?:[\s._-]*web)?|cinebiel|sess[aã]o[\s._-]*fechada)\b/i;
 const brazilianPlayerLabel = /\b(?:ligeirinho|bike|zap[\s._-]*zap|carnaval|pomfy|kairou|prime[\s._-]*flix|watch[\s._-]*play|embed[\s._-]*movies|rede[\s._-]*canais[\s._-]*builders)\b/i;
 const explicitBrazilianDub = /\b(?:pt[\s._-]*br|dublad[oa]s?)\b/i;
 const ptBrGroupLabel = /\bpt[\s._-]*br[ \t]+group\b/i;
@@ -755,21 +755,28 @@ function matchingTitleCore(a, b) {
 }
 
 function episodeIdentity(text) {
-  const episode = /\b(?:[st]0*(\d{1,2})\s*e(?:p)?0*(\d{1,4})|0*(\d{1,2})\s*x\s*0*(\d{1,4}))\b/.exec(text);
+  const episode = /\b(?:[st]0*(\d{1,2})[\s._·-]*e(?:p)?[\s._·-]*0*(\d{1,4})|0*(\d{1,2})\s*x\s*0*(\d{1,4}))\b/i.exec(text);
   if (episode) return { index: episode.index, season: Number(episode[1] || episode[3]), number: Number(episode[2] || episode[4]) };
-  const pack = /\b(?:0*(\d{1,2})\s*(?:[ao]\s*)?temporada|temporada\s+0*(\d{1,2}))\b/.exec(text);
+  const pack = /\b(?:0*(\d{1,2})\s*(?:[aoªº]\s*)?temporada|temporada\s+0*(\d{1,2}))\b/iu.exec(text);
   return pack ? { index: pack.index, season: Number(pack[1] || pack[2]), number: null } : null;
 }
 
 function seriesIdentity(source) {
   const explicit = typeof source.filename === 'string' ? source.filename.split(/[\\/]/).at(-1) : '';
-  const title = String(source.seriesTitle || source.title || '').split(/[\r\n]/).find(line => line.trim()) || '';
+  const titleRaw = String(source.seriesTitle || source.title || '');
+  const title = titleRaw.split(/[\r\n]/).find(line => line.trim()) || '';
   const titleText = titleCore(title);
-  const filename = explicit ? titleCore(explicit.replace(/\.(?:mkv|mp4|m4v|mov|avi|webm|ts|m3u8)$/i, ''))
-    : (source.url && normalizedVideoFilename(source, true)) || titleText;
+  const titleAll = titleCore(titleRaw.replace(/[\r\n]+/g, ' '));
+  const explicitCore = explicit ? titleCore(explicit.replace(/\.(?:mkv|mp4|m4v|mov|avi|webm|ts|m3u8)$/i, '')) : '';
+  const qualityOnly = /^(?:2160p?|4k|uhd|1080[pi]?|720p|480p|hd|full hd|fhd)$/i.test(explicitCore);
+  const filename = (explicitCore && !qualityOnly ? explicitCore : '')
+    || (source.url && normalizedVideoFilename(source, true)) || titleText;
   if (!filename) return null;
   const episode = episodeIdentity(filename);
-  const titleEpisode = episodeIdentity(titleText);
+  let urlText = '';
+  try { urlText = titleCore(decodeURIComponent(new URL(source.url).pathname.replace(/[\/._-]+/g, ' '))); } catch { /* URL invalida. */ }
+  const titleEpisode = [episodeIdentity(titleAll), episodeIdentity(urlText)].find(item => item?.number != null) ||
+    episodeIdentity(titleAll);
   const numbering = episode?.number != null ? episode : titleEpisode || episode;
   const label = (episode ? filename.slice(0, episode.index) : filename.split(/\b(?:2160p|1080p|720p|480p|web dl|bluray|hevc|h264|x264)\b/)[0]).trim();
   const year = /\b(?:19\d{2}|20(?:0\d|1\d|2\d|3\d))\b/.exec(filename.split(/\b(?:2160p|1080p|720p|480p|web dl|bluray|hevc|h264|x264)\b/)[0])?.[0];
@@ -880,7 +887,7 @@ function rank(sources, language, type, officialTitle = [], id = '') {
   const episode = type === 'series' && /:(\d+):(\d+)$/.exec(id || '');
   const requestedEpisode = episode ? { season: Number(episode[1]), number: Number(episode[2]) } : null;
   const editions = new Map(sources.map(source => [source, editionMetadata(source)]));
-  const videos = sources.filter(source => source.cachedDebridVideo || !source.audioReserve).flatMap(source => source.tracks.filter(track =>
+  const videos = sources.filter(source => source.cachedDebridVideo ?? !source.audioReserve).flatMap(source => source.tracks.filter(track =>
     track.codec_type === 'video' && !track.disposition?.attached_pic &&
     [1080, 2160].includes(resolution(track)) &&
     supportedVideoCodec(track) && !advertised4KDolbyVisionOnly(source.release || source.label, resolution(track))
@@ -1161,6 +1168,7 @@ function playbackPairs(pairs, identity) {
 
 function addonRole(host) {
   if (/^fenix(?:flix|hub)(?:[.-]|$)/i.test(host) || /(?:^|\.)fenixhub\.online$/i.test(host)) return 'fenix';
+  if (/(?:^|\.)cinebiel\.duckdns\.org$/i.test(host)) return 'audio';
   if (host === 'torrentio.strem.fun' || /^torrentio(?:[.-]|$)/i.test(host)) return 'torrentio';
   if (/^comet(?:[.-]|$)/i.test(host)) return 'comet';
   if (/^aiostreams(?:[.-]|$)/i.test(host)) return 'proxy';
@@ -1490,8 +1498,8 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
             const filename = stream.behaviorHints?.filename || '';
             const release = label + ' ' + filename;
             const tier = resolutionHint(release);
-            if (advertised4KAvc(release, tier) || advertised4KDolbyVisionOnly(release, tier)) continue;
-            if (/\bvc[\s._-]*1\b/i.test(label + ' ' + filename)) continue;
+            const videoRejected = advertised4KAvc(release, tier) || advertised4KDolbyVisionOnly(release, tier) ||
+              /\bvc[\s._-]*1\b/i.test(label + ' ' + filename);
             try {
               const parsedURL = sourceURL(stream.url);
               if (informationalStream(stream, parsedURL)) continue;
@@ -1502,18 +1510,20 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
               const brazilianAudioHint = descriptionAudioHint ||
                 explicitBrazilianDub.test([stream.name, stream.title, filename].join(' ')) ||
                 (brazilianSource && brazilianPlayerLabel.test(release) && !dubbedAudioHint.test(release));
-              const cached = announcedCached(stream, release);
-              const reserve = !cached && audioReserve(stream, release, parsedURL);
-              const otherDebridVideo = additionalCachedVideo(stream, release, parsedURL);
-              if (!cached && !reserve && !otherDebridVideo) { rejectedCache++; continue; }
-              const videoOnly = otherDebridVideo && !cached && !reserve;
-              const cachedDebridVideo = otherDebridVideo || (cached && (
-                /\[(?:TB|TorBox)\s*\+?\]|\btorbox\b/i.test(release) ||
-                /(?:^|\.)torbox\.app$/i.test(parsedURL.hostname) ||
-                /(?:^|\/)torbox(?:\/|$)/i.test(parsedURL.pathname)));
+              const cached = announcedCached(stream, release) || additionalCachedVideo(stream, release, parsedURL);
+              const reserve = audioReserve(stream, release, parsedURL);
               const preferredAudio = audioDonor || reserve || brazilianAudioHint ||
                 portugueseHint.test(release) || dubbedAudioHint.test(release);
               const strongPortuguese = brazilianAudioHint || ptBrGroup || strongPortugueseHint.test(release);
+              const size = advertisedSize(stream, label) || displaySizeFromAddon(label);
+              const profile = settings.profile;
+              const allowedResolution = tier === 2160 && profile?.mode !== '1080p' ||
+                tier === 1080 && profile?.mode !== '4k';
+              const cachedDebridVideo = !audioDonor && !videoRejected &&
+                (allowedResolution || !tier && cached) &&
+                (!profile?.maxGB || !size || size <= profile.maxGB * 1e9);
+              if (!cachedDebridVideo && !preferredAudio) { rejectedCache++; continue; }
+              const videoOnly = !preferredAudio;
               const videoFilenameKey = normalizedVideoFilename({ url, filename, title: stream.title, description: stream.description });
 
               if (isQuarantined(url)) continue;
@@ -1526,8 +1536,8 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
                 seriesFilename: videoFilenameKey,
                 filename: typeof filename === 'string' ? filename : '',
                 seriesTitle: typeof stream.title === 'string' ? stream.title.slice(0, 512) : '',
-                audioReserve: reserve, cachedDebridVideo, videoOnly, audioDonor,
-                addonHost: queue.host, addonManifest: configuredManifest, size: advertisedSize(stream, label) || displaySizeFromAddon(label),
+                audioReserve: reserve && !cachedDebridVideo, cachedDebridVideo, videoOnly, audioDonor,
+                addonHost: queue.host, addonManifest: configuredManifest, size,
                 resolutionHint: tier,
                 fileIndex: Number.isSafeInteger(stream.fileIdx) && stream.fileIdx >= 0 ? stream.fileIdx : undefined,
                 libraryPriority: queue.role === 'proxy' && torBoxLibrary(release),
@@ -1540,8 +1550,8 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
                   resolutionHint(label + ' ' + filename) >= 1080 });
             } catch { /* Invalid stream URL. */ }
           }
-          const total = settings.candidateQuota ?? 6;
-          const quota = Math.floor(total / queues.length) + Number(index < total % queues.length);
+          const total = settings.candidateQuota ?? Math.max(6, queues.length * 2);
+          const quota = Math.max(1, Math.floor(total / queues.length) + Number(index < total % queues.length));
           const audioHint = stream => {
             const text = stream.release.normalize('NFD').replace(/\p{Diacritic}/gu, '');
             if (settings.language === 'pt-BR' && /\b(?:pt[ ._-]?br|portugues|brazil|brasil|dublad[oa]|dual|nacional)\b/i.test(text)) return 2;
@@ -1554,7 +1564,8 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
           const preferredAudio = [...primary].sort(audioFirst);
           const limited = [...new Set([...queue.pending.filter(heavyVideo), ...preferredAudio.slice(0, quota),
             ...queue.pending].filter(Boolean))].slice(0, quota * 2);
-          const extraFullHD = early ? primary.filter(heavyFullHD).sort((a, b) => b.size - a.size) : [];
+          const extraFullHD = early ? primary.filter(heavyFullHD).sort((a, b) => b.size - a.size)
+            .slice(0, Math.max(quota, 4)) : [];
           const immediate = primary.filter(stream => stream.cachePriority)
             .sort((a, b) => b.cachePriority - a.cachePriority ||
               b.resolutionHint - a.resolutionHint || b.size - a.size)

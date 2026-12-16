@@ -1,11 +1,13 @@
 # TASK: Melhorar busca/resultados de fontes (port seletivo do upstream darkk2493)
-> Created: 2026-12-15 | Updated: 2026-12-15 20:40
+> Created: 2026-12-15 | Updated: 2026-12-16 00:45
 
 ## Goal
 Comparar `wendziin/StreamMuxdroid` com `darkk2493/MeuStreamMux-Android`, diagnosticar o que faz o
 darkk2493 entregar melhores resultados de busca de fontes/vídeo e aplicar no StreamMuxdroid apenas
 as melhorias de obtenção/filtragem/ordenação de resultados, preservando intactos player, sincronia
 de áudio, buffer e demais melhorias locais. Depois, buildar via GitHub Actions e baixar o APK.
+Em 2026-12-16: garantir compatibilidade com os addons reais do painel `192.168.0.4:7000` e incluir
+o addon de áudio Sessao-Fechada CineBiel.
 
 ## Diagnóstico (darkk2493 f3ef188 vs wendziin a985308)
 - `git fetch upstream` → `992a89c..f3ef188 main -> upstream/main` (exit 0). O delta é o commit
@@ -29,6 +31,26 @@ de áudio, buffer e demais melhorias locais. Depois, buildar via GitHub Actions 
   sincronia, tolerância de duração local (15–45s), frames compatíveis, fallback `und` como PT-BR,
   scheduler de sondagem com resposta antecipada, buffer e configuração de fontes manuais (`sources`).
 
+## Diagnóstico da compatibilidade com os addons do painel (2026-12-16)
+- Painel `192.168.0.4:7000/api/config`: 11 addons (6 vídeo: Torrentio, Comet, AIOStreams/Meteor,
+  StremThruTorz, Plavio, MediaFusion; 5 áudio: FenixFlix, Froststream, Bestcine, BrasilRD, CineTorrent)
+  + Sessao-Fechada CineBiel adicionado como `audio` (12 ativos).
+- Causas da falta de compatibilidade no parser local (herdado de antes do port):
+  1. Aceitação exigia `announcedCached` ou reserva direta; BrasilRD (URL `/resolve/torbox/...` sem
+     marcador de cache) era 100% descartado.
+  2. `cachedDebridVideo` só era verdadeiro com `[TB+]`/`torbox` no rótulo/URL; AIOStreams/Meteor
+     (`[TB🌩️]`) caía como `audioReserve` e, com cota, quase não era sondado.
+  3. `candidateQuota` total=6 para 11+ addons dava `quota=0` aos addons do fim da lista
+     (Bestcine, Plavio, BrasilRD, CineTorrent, MediaFusion) → `queue.pending` vazio.
+  4. `episodeIdentity` não reconhecia `T01·E01` (Froststream/Bestcine) e `1ª Temporada`; FenixFlix
+     usa `behaviorHints.filename = "1080p"` (só resolução), poluindo `seriesIdentity`.
+  5. Fontes de áudio não deviam virar vídeo (`audioDonor`); o filtro antigo permitia (ex.: CineBiel
+     com `/torbox/` na URL).
+- Limitações dos próprios addons (não do parser):
+  - CineTorrent retorna `{"streams":[]}` para os títulos testados e, nos títulos do catálogo dele,
+    retorna apenas `infoHash` sem `url` (torrent cru) — o app não tem player torrent e ignora.
+  - Bestcine tem streams P2P sem `url` (42/99 no filme, 31/84 na série), também ignorados.
+
 ## Plan
 - [x] Comparar upstream f3ef188 com o repo local e mapear funções de busca/ranking
 - [x] Portar helpers de título/episódio/edição e novo `rank()` adaptado ao repo local
@@ -36,6 +58,11 @@ de áudio, buffer e demais melhorias locais. Depois, buildar via GitHub Actions 
 - [x] Portar melhorias de parsing/ordenação em `findSources` e texto do perfil no configure.html
 - [x] Validar sintaxe e funções isoladas
 - [x] Commit, push, disparar workflow e baixar APK para armazenamento interno
+- [x] Acessar painel real, mapear os 11 addons e diagnosticar incompatibilidades do parser
+- [x] Corrigir aceitação/classificação, cota por addon, identidade de episódio e CineBiel
+- [x] Validar com harness nos streams reais dos 12 addons
+- [x] Adicionar Sessao-Fechada CineBiel como fonte `audio` no painel
+- [ ] Commit, push, buildar APK no Actions e baixar para armazenamento interno
 
 ## Log
 ### 2026-12-15
@@ -52,8 +79,30 @@ de áudio, buffer e demais melhorias locais. Depois, buildar via GitHub Actions 
 - `gh run download 49676441729` → `MeuStreamMux-v1.2.0-universal-preview.apk` (150.163.136 bytes); artifact sha256 `27447abe764852b3095bccf2c5e8f9ca7216fb47421aa2fecbf47f94ca4456b6`.
 - Cópia para armazenamento interno: `~/storage/downloads/MeuStreamMux-v1.2.0-universal-preview-busca-fontes.apk` (144M, sha256 idêntico ao artifact), exit 0.
 
+### 2026-12-16
+- `curl http://192.168.0.4:7000/api/config` → HTTP 200, 7209 bytes, 11 sources (6 video, 5 audio), language pt-BR.
+- Manifests/streams reais consultados dos 11 addons + CineBiel (`https://cinebiel.duckdns.org/u/4cwK8EsCUd17bwcNRp87iKuN/manifest.json`): formato de cada um catalogado no diagnóstico acima.
+- `python3 ~/scratchpad/patch_compat.py` → `patched ok 172036 49851`, exit 0 (`server.mjs`: aceitação estilo upstream, `audioDonor` exclui áudio de vídeo, cota mínima 2 por addon com 12 fontes, `extraFullHD` limitado, `episodeIdentity` aceita `T01 EP01`/`T01·E01`/`S01 E01`/`1ª Temporada`, `seriesIdentity` ignora filename só de resolução e usa `s1e1` da URL, CineBiel em `brazilianAddon`/`addonRole` e `configure.html` sourceRole).
+- Ajuste extra: `seriesIdentity` passou a usar episódio numerado da URL quando o título é pacote de temporada (`s1e1` do BrasilRD) — `seriesIdentity url episode patched`, exit 0.
+- `node --check app/src/main/assets/server.mjs` → exit 0 (NODE_CHECK_OK).
+- `node ~/scratchpad/test-search-port.cjs` → `ALL TESTS PASSED`, exit 0 (6/6).
+- `node ~/scratchpad/test-addon-compat.cjs` (streams reais, filme tt0816692 e série tt0903747:1:1):
+  `42/42 checks ok`, `ALL COMPAT TESTS PASSED`, exit 0.
+  Aceitos/total por addon (filme): Torrentio 14/15, Comet 10/10, AIOStreams/Meteor 381/381,
+  FenixFlix 13/13, Froststream 9/9, StremThruTorz 409/409, Bestcine 57/99 (42 sem url P2P),
+  Plavio 10/10, BrasilRD 8/8, CineTorrent 0/0, MediaFusion 6/6, CineBiel 8/8.
+  Série: Torrentio 7/9, Comet 10/10, Meteor 171/171, FenixFlix 1/1, Froststream 3/3,
+  StremThruTorz 177/177, Bestcine 53/84 (31 sem url P2P), Plavio 4/4, BrasilRD 5/5,
+  CineTorrent 0/0, MediaFusion 4/4, CineBiel 6/6.
+- CineTorrent: `/catalog/movie/top_movies.json` 200 34376 bytes; `/stream/movie/tt7126948.json`
+  → streams só com `infoHash`, sem `url`; `/stream/movie/tt0816692.json` → `{"streams":[]}`.
+- `POST http://192.168.0.4:7000/api/config` (inclui CineBiel `role=audio`, id `f8062377523d870fadc3d65bfa33d742`) → `HTTP 200`; GET seguinte → `addons: 12 sources: 12`, `CineBiel in addons: True`, exit 0.
+
 ## Unverified / Pending
-- Execução real no aparelho com suas fontes (addons Debrid/fontes de áudio) não testada localmente — verificar no APK gerado.
+- Build/APK desta rodada de compatibilidade ainda pendente (workflow a disparar).
+- Execução real no aparelho com os 12 addons (incluindo CineBiel) não testada localmente — verificar no APK gerado.
+- CineTorrent retorna apenas `infoHash` sem URL / vazio para alguns títulos (limitação do addon; não há player torrent no app).
+- Bestcine P2P retorna streams sem `url` (limitação do addon).
 - Sem SDK/Gradle local; build feito via GitHub Actions.
 
 ## Errors & Fixes
@@ -61,10 +110,17 @@ de áudio, buffer e demais melhorias locais. Depois, buildar via GitHub Actions 
 |-------|-------|-----|----------|
 | Patch inicial não aplicou (`AssertionError: 0`) | leitura Python normalizou CRLF para LF | patch feito sobre texto normalizado e regravado com CRLF | `patched ok`, `node --check` exit 0 |
 | Harness de teste sem `cardSyncStates` | constante não incluída na extração do teste | incluída na lista de constantes | `ALL TESTS PASSED`, exit 0 |
+| Harness de compatibilidade `undefined.test` | constantes regex não retornadas pelo `new Function` | constNames incluídas no retorno | `42/42 checks ok`, exit 0 |
+| Plavio timeout 20s no harness | addon lento (>20s naquela consulta) | timeout do teste para 45s | `Plavio 10/10` aceito, exit 0 |
+| BrasilRD série `number=null` no teste | título é pacote `1ª Temporada`; episódio está no path `/s1e1/` | `seriesIdentity` usa episódio numerado da URL | `BrasilRD: seriesIdentity detecta T01 E01`, `42/42` exit 0 |
+| `configure.html` diff de 1686 linhas | patch gravou CRLF em arquivo LF | arquivo regravado em LF | `HEAD configure CR count: 0`, `WORK configure CR count: 0` |
+| CineTorrent sem resultados | addon devolve `{streams:[]}` ou streams só com `infoHash` sem `url` | nada a corrigir no app; documentado como limitação | `/stream/movie/tt7126948.json` 200 com `infoHash` sem `url` |
 
 ## Current State
-CONCLUÍDO e verificado no Actions: commit `2673a8f` pushado, run `49676441729` success
-(2m46s, `Assemble and verify APK` OK), APK baixado com SHA-256 conferido e copiado para
-`/storage/emulated/0/Download/MeuStreamMux-v1.2.0-universal-preview-busca-fontes.apk` (144M).
-Player, sincronia de áudio, buffer e scheduler de sondagem locais preservados. Falta apenas a
-validação funcional no aparelho com as suas fontes reais (comparar a lista de resultados e a reprodução).
+Port de busca/ranking do upstream concluído e verificado anteriormente no Actions (run 49676441729,
+APK `MeuStreamMux-v1.2.0-universal-preview-busca-fontes.apk` em Download). Em 2026-12-16 foi feita a
+rodada de compatibilidade com os 12 addons do painel: parser corrigido (aceitação, `audioDonor`,
+cota mínima por addon, episódio `T01·E01`/`T01 EP01`/pacote com `s1e1`), CineBiel adicionado como
+fonte `audio` no painel (`HTTP 200`, 12/12 fontes) e validado localmente com `node --check` +
+`6/6` testes + `42/42` checks com streams reais. Player, sincronia de áudio, buffer e scheduler de
+sondagem locais preservados. Falta buildar o APK desta rodada via GitHub Actions e baixá-lo.

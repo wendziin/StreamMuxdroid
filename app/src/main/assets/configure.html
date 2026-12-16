@@ -188,7 +188,7 @@ function sourceLabel(row) {
 function sourceRole(row) {
   if (row.role === 'video' || row.role === 'audio') return row.role;
   const label = sourceLabel(row);
-  if (/fenix|frost[\s._-]*stream|brasil[\s._-]*rd|iracema|pt[\s._-]*br|dublad/i.test(label)) return 'audio';
+  if (/fenix|frost[\s._-]*stream|brasil[\s._-]*rd|iracema|cinebiel|sess[aã]o[\s._-]*fechada|bestcine|pt[\s._-]*br|dublad/i.test(label)) return 'audio';
   if (/torrentio|comet|aiostreams|meteor|mediafusion|debrid|torbox|v[ií]deo|https?[\s._-]+v[ií]deo/i.test(label)) return 'video';
   return 'unknown';
 }
