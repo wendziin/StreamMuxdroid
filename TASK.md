@@ -64,7 +64,10 @@ o addon de áudio Sessao-Fechada CineBiel.
 - [x] Adicionar Sessao-Fechada CineBiel como fonte `audio` no painel
 - [x] Commit, push, buildar APK no Actions e baixar para armazenamento interno
 - [x] Diagnosticar logs do aparelho (Pinocchio tt4593060 sem pares e tol=%.1fs) e corrigir rejeicao de edicao regional
-- [ ] Buildar APK v2 com a correcao de edicao e baixar para armazenamento interno
+- [x] Buildar APK v2 com a correcao de edicao e baixar para armazenamento interno
+- [x] Alinhar resposta antecipada ao upstream (esperar ready ou 3x 4K + 4 provedores de audio, sem cortar sondagens em 3 pares)
+- [x] Enfileirar todos os candidatos por addon como o upstream (fila completa + mix 4K/1080 + audios; largeLimit 8)
+- [x] Buildar APK final no Actions e baixar para armazenamento interno
 
 ## Log
 ### 2026-12-15
@@ -111,6 +114,16 @@ o addon de áudio Sessao-Fechada CineBiel.
 - `node ~/scratchpad/test-rank-edition.cjs` → `ALL EDITION TESTS PASSED`, exit 0: regional `iTA-ENG` pareia com PT-BR mesma duração; corte extended x theatrical rejeitado; corte declarado só de um lado permitido com duração igual; duração divergente rejeitada; log `tol=31.5s`.
 - `node ~/scratchpad/test-search-port.cjs` → `ALL TESTS PASSED`, exit 0 (6/6).
 
+- `git commit` → `43264d4 Corrigir rejeicao de edicao regional no pareamento e log rank-diag`; `git push origin main` → `dcfd3e3..43264d4 main -> main`, push exit 0.
+- `gh workflow run build-apk.yml -f architecture=universal -f distribution=preview` → run `49693678583`, headSha `43264d4`; `gh run watch 49693678583 --exit-status` → `✓ apk in 2m0s`, `WATCH_EXIT:0`, `conclusion: success`.
+- APK v2 baixado (`150163568` bytes, sha256 `1569f2060d4b0d79e9ca4be8432af625f56054d2f0de00107c7732b6d7760be4`) e copiado para `~/storage/downloads/MeuStreamMux-v1.2.0-universal-preview-fix-edicao.apk` (144M) + `.sha256` com sha256 idêntico ao artifact.
+- Consulta ao painel após a correção: `GET /a/[token]/stream/movie/tt4593060.json` → HTTP 200 com **14 streams** (1080p/4K variados).
+- Log do APK do darkk (colado pelo usuário) para `tt4593060`: selecionou TODOS os resultados por addon (Torrentio 6, Froststream 8, FenixFlix 10, BrasilRD 5, MediaFusion 2, Plavio 7, Bestcine 26, Meteor 19, StremThru 35, Comet 10, CineBiel 1), `[stream] ... prazo de 22000 ms atingido com 20 pares parciais`, `HTTP 200 em 22057 ms`. O seu APK selecionava ~2 por addon (cota local) e respondia 2s após o primeiro par visível (2 cartões).
+- Patch 1 em `server.mjs` (commit `293a513`): `early4KTarget = 3`; removido corte de sondagens em 3 pares; `onProgress(pairs, ready)` com `ready = upstreamCount === queues.length && !active && filas vazias`; removido `finish()` prematuro; endpoint `/stream` responde só com `ready` ou `complete` (3x 4K + 4 provedores de áudio), limite `responseTimeout` 25s. `gh workflow run build-apk.yml ...` → run `49695566592`, headSha `293a513`, `conclusion: success` (não baixado, superado pelo patch 2).
+- Patch 2 em `server.mjs` (commit `bd93f2f`): fila de cada addon passa a enfileirar todos os candidatos (`mixResolutions(videos) + videos + audios`, como o upstream); `settings.candidateQuota` vira cap opcional; `largeLimit` de 3 para 8; pump finaliza quando não há `readyCandidates` e nada ativo com todos os addons carregados.
+- `node --check app/src/main/assets/server.mjs` → exit 0 (NODE_CHECK_OK); `node ~/scratchpad/test-search-port.cjs` → `ALL TESTS PASSED` exit 0; `node ~/scratchpad/test-rank-edition.cjs` → `ALL EDITION TESTS PASSED` exit 0.
+- `gh workflow run build-apk.yml -f architecture=universal -f distribution=preview` → run `49696886404`, headSha `bd93f2f`; `gh run watch 49696886404 --exit-status` → `WATCH_EXIT:0`, `conclusion: success`, `Assemble and verify APK` OK.
+- APK final baixado (`150163032` bytes, sha256 `11b3320d4a5a18fbb4bf0b6d5670c1b1d6591b1bb0ef7f7ab6f8fb49ce25c22f`) e copiado para `~/storage/downloads/MeuStreamMux-v1.2.0-universal-preview-resultados-completos.apk` (144M) + `.sha256`; `sha256sum` do arquivo copiado idêntico ao artifact, exit 0.
 ## Unverified / Pending
 - Execução real no aparelho com os 12 addons (incluindo CineBiel) não testada localmente — verificar no APK gerado.
 - CineTorrent retorna apenas `infoHash` sem URL / vazio para alguns títulos (limitação do addon; não há player torrent no app).
@@ -137,4 +150,4 @@ rodada de compatibilidade com os 12 addons do painel: parser corrigido (aceitaç
 cota mínima por addon, episódio `T01·E01`/`T01 EP01`/pacote com `s1e1`), CineBiel adicionado como
 fonte `audio` no painel (`HTTP 200`, 12/12 fontes) e validado localmente com `node --check` +
 `6/6` testes + `42/42` checks com streams reais. Player, sincronia de áudio, buffer e scheduler de
-sondagem locais preservados. Build desta rodada concluído e verificado no Actions: run `49689702551` success (2m16s), APK copiado para `/storage/emulated/0/Download/MeuStreamMux-v1.2.0-universal-preview-compat-addons.apk` (144M, SHA-256 `10dcc5cf720c6eea00999e60054bdc5f5e71d8ac2c3615c0ce4263948fa0b271`). Em 2026-12-16 (pós-teste no aparelho): corrigida rejeição indevida de edição regional no `rank()` (filme tt4593060 voltou a poder parear vídeo/áudio de mesma duração) e o formato do `[rank-diag]`; validado com `node --check`, `6/6` testes de busca e `6/6` testes de edição. Falta buildar/baixar o APK v2 e validar no aparelho.
+sondagem locais preservados. Build desta rodada concluído e verificado no Actions: run `49689702551` success (2m16s), APK copiado para `/storage/emulated/0/Download/MeuStreamMux-v1.2.0-universal-preview-compat-addons.apk` (144M, SHA-256 `10dcc5cf720c6eea00999e60054bdc5f5e71d8ac2c3615c0ce4263948fa0b271`). Em 2026-12-16 (pós-teste no aparelho): corrigida rejeição indevida de edição regional no `rank()` (filme tt4593060 voltou a poder parear vídeo/áudio de mesma duração) e o formato do `[rank-diag]`; validado com `node --check`, `6/6` testes de busca e `6/6` testes de edição. Builds v2 (`49693678583`) e final (`49696886404`) success; APK final `MeuStreamMux-v1.2.0-universal-preview-resultados-completos.apk` copiado para Download (144M, SHA-256 `11b3320d4a5a18fbb4bf0b6d5670c1b1d6591b1bb0ef7f7ab6f8fb49ce25c22f`). Fila completa de candidatos e resposta antecipada alinhadas ao darkk; validado com `node --check`, `6/6` testes de busca e `6/6` de edição. Falta validar no aparelho.
