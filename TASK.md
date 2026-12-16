@@ -63,6 +63,8 @@ o addon de áudio Sessao-Fechada CineBiel.
 - [x] Validar com harness nos streams reais dos 12 addons
 - [x] Adicionar Sessao-Fechada CineBiel como fonte `audio` no painel
 - [x] Commit, push, buildar APK no Actions e baixar para armazenamento interno
+- [x] Diagnosticar logs do aparelho (Pinocchio tt4593060 sem pares e tol=%.1fs) e corrigir rejeicao de edicao regional
+- [ ] Buildar APK v2 com a correcao de edicao e baixar para armazenamento interno
 
 ## Log
 ### 2026-12-15
@@ -102,6 +104,12 @@ o addon de áudio Sessao-Fechada CineBiel.
 - `gh run watch 49689702551 --exit-status` → `✓ apk in 2m16s`, `✓ Assemble and verify APK`, `status: completed`, `conclusion: success`, WATCH_EXIT:0.
 - `gh run download 49689702551` → `MeuStreamMux-v1.2.0-universal-preview.apk` (150.163.456 bytes), `ARTIFACT_SHA=10dcc5cf720c6eea00999e60054bdc5f5e71d8ac2c3615c0ce4263948fa0b271`.
 - Cópia para armazenamento interno: `~/storage/downloads/MeuStreamMux-v1.2.0-universal-preview-compat-addons.apk` (144M) + `.sha256`; `sha256sum` do arquivo copiado = `10dcc5cf720c6eea00999e60054bdc5f5e71d8ac2c3615c0ce4263948fa0b271` (idêntico ao artifact), exit 0.
+- Teste no aparelho (log colado pelo usuario): série tt7441658:1:150 → 122 resultados, 26 sondados, 88 pares, `HTTP 200 em 9939 ms`, busca completa em 40080 ms; filme tt4593060 (Pinocchio 2022) → `[rank-diag] ... videos=2 audios=3 ... rejeicoes: duracao=3 ... edicao=3 ... tol=%.1fs 31.54` → 0 pares; formato `tol=%.1fs` inválido no console.log.
+- Diagnóstico dos streams reais do tt4593060 (`node ~/scratchpad/diag_probe_hash.cjs`):vídeo StremThru/Comet com `regional=true` (rótulo `iTA-ENG`/`Latino`/`ThePirateBay`) e áudio BrasilRD/CineBiel `cut="" regional=false`; durações 6308.8s (correto, 1h45m) vs 7065.5s/7299s de versões erradas. O filtro rejeitava `!native && (videoEdition.regional || audioEdition.regional || cut !== cut)`, bloqueando par correto de mesma duração só por rótulo regional.
+- Patch em `server.mjs`: rejeita edição apenas quando os DOIS lados declaram cortes diferentes (`videoEdition.cut && audioEdition.cut && cut !== cut`); `regional` deixou de bloquear; `[rank-diag]` trocado para `tol=%ss` com `toFixed(1)`.
+- `node --check app/src/main/assets/server.mjs` → exit 0 (NODE_CHECK_OK).
+- `node ~/scratchpad/test-rank-edition.cjs` → `ALL EDITION TESTS PASSED`, exit 0: regional `iTA-ENG` pareia com PT-BR mesma duração; corte extended x theatrical rejeitado; corte declarado só de um lado permitido com duração igual; duração divergente rejeitada; log `tol=31.5s`.
+- `node ~/scratchpad/test-search-port.cjs` → `ALL TESTS PASSED`, exit 0 (6/6).
 
 ## Unverified / Pending
 - Execução real no aparelho com os 12 addons (incluindo CineBiel) não testada localmente — verificar no APK gerado.
@@ -119,6 +127,8 @@ o addon de áudio Sessao-Fechada CineBiel.
 | BrasilRD série `number=null` no teste | título é pacote `1ª Temporada`; episódio está no path `/s1e1/` | `seriesIdentity` usa episódio numerado da URL | `BrasilRD: seriesIdentity detecta T01 E01`, `42/42` exit 0 |
 | `configure.html` diff de 1686 linhas | patch gravou CRLF em arquivo LF | arquivo regravado em LF | `HEAD configure CR count: 0`, `WORK configure CR count: 0` |
 | CineTorrent sem resultados | addon devolve `{streams:[]}` ou streams só com `infoHash` sem `url` | nada a corrigir no app; documentado como limitação | `/stream/movie/tt7126948.json` 200 com `infoHash` sem `url` |
+| Filme tt4593060 com 0 pares (`edicao=2/3`) | `rank()` rejeitava par não nativo se qualquer lado tivesse `regional=true` (ex.: `iTA-ENG`, `Latino`, tracker ThePirateBay) | rejeita só corte quando ambos os lados declaram corte diferente | `test-rank-edition`: regional + PT-BR mesma duração pareia; `ALL EDITION TESTS PASSED` |
+| `[rank-diag] ... tol=%.1fs 31.54` | Node `console.log` não suporta `%.1f` | formato `tol=%ss` com `.toFixed(1)` | saída do teste: `tol=31.5s` |
 
 ## Current State
 Port de busca/ranking do upstream concluído e verificado anteriormente no Actions (run 49676441729,
@@ -127,4 +137,4 @@ rodada de compatibilidade com os 12 addons do painel: parser corrigido (aceitaç
 cota mínima por addon, episódio `T01·E01`/`T01 EP01`/pacote com `s1e1`), CineBiel adicionado como
 fonte `audio` no painel (`HTTP 200`, 12/12 fontes) e validado localmente com `node --check` +
 `6/6` testes + `42/42` checks com streams reais. Player, sincronia de áudio, buffer e scheduler de
-sondagem locais preservados. Build desta rodada concluído e verificado no Actions: run `49689702551` success (2m16s), APK copiado para `/storage/emulated/0/Download/MeuStreamMux-v1.2.0-universal-preview-compat-addons.apk` (144M, SHA-256 `10dcc5cf720c6eea00999e60054bdc5f5e71d8ac2c3615c0ce4263948fa0b271`). Falta apenas a validação funcional no aparelho com os 12 addons.
+sondagem locais preservados. Build desta rodada concluído e verificado no Actions: run `49689702551` success (2m16s), APK copiado para `/storage/emulated/0/Download/MeuStreamMux-v1.2.0-universal-preview-compat-addons.apk` (144M, SHA-256 `10dcc5cf720c6eea00999e60054bdc5f5e71d8ac2c3615c0ce4263948fa0b271`). Em 2026-12-16 (pós-teste no aparelho): corrigida rejeição indevida de edição regional no `rank()` (filme tt4593060 voltou a poder parear vídeo/áudio de mesma duração) e o formato do `[rank-diag]`; validado com `node --check`, `6/6` testes de busca e `6/6` testes de edição. Falta buildar/baixar o APK v2 e validar no aparelho.

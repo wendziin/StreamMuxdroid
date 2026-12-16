@@ -916,7 +916,11 @@ function rank(sources, language, type, officialTitle = [], id = '') {
       const audioEdition = editions.get(audio.source);
       const audioDuration = duration(audio);
       candidateCount++;
-      if (!native && (videoEdition.regional || audioEdition.regional || videoEdition.cut !== audioEdition.cut)) {
+      // Edicao regional (ex.: release iTA-ENG/Latino) ou nome do tracker nao deve
+      // bloquear o par quando a duracao confere; so rejeita corte declarado diferente
+      // dos dois lados (ex.: extended x theatrical).
+      const cutMismatch = videoEdition.cut && audioEdition.cut && videoEdition.cut !== audioEdition.cut;
+      if (!native && cutMismatch) {
         rejected.edition++;
         return [];
       }
@@ -950,9 +954,9 @@ function rank(sources, language, type, officialTitle = [], id = '') {
   const pairs = groups.sort((a, b) => compareRankedVideos(a[0], b[0])).flat();
   if (pairs.length === 0 && videos.length > 0 && audios.length > 0) {
     const audioCodes = [...new Set(audios.map(a => audioLanguage(a.track)))].join(',');
-    console.log('[rank-diag] type=%s videos=%d audios=%d total=%d -> 0 pares; rejeicoes: duracao=%d fps=%d titulo=%d edicao=%d outro=%d; audioCodes=%s; tol=%.1fs',
+    console.log('[rank-diag] type=%s videos=%d audios=%d total=%d -> 0 pares; rejeicoes: duracao=%d fps=%d titulo=%d edicao=%d outro=%d; audioCodes=%s; tol=%ss',
       type, videos.length, audios.length, candidateCount, rejected.duration, rejected.fps, rejected.title, rejected.edition, rejected.other, audioCodes,
-      durationTolerance(videos[0] ? duration(videos[0]) : 0));
+      durationTolerance(videos[0] ? duration(videos[0]) : 0).toFixed(1));
   }
   return pairs;
 }
