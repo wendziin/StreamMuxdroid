@@ -1306,7 +1306,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
   const queues = settings.addons.map(manifest => {
     const host = new URL(manifest).hostname;
     const role = manualRoles.get(manifestURL(manifest)) || addonRole(host);
-    return { host, role, pending: [], loaded: false, probed: false };
+    return { host, role, pending: [], loaded: false, probed: false, attempts: 0 };
   });
   const groupOf = role => role === 'audio' ? 'audio'
     : ['video', 'torrentio', 'comet'].includes(role) ? 'video' : 'other';
@@ -1328,83 +1328,41 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
   let upstreamCount = 0;
 
   let settled = false;
-  let drainingHeavy = false;
-  let largeStarted = 0;
-  let heavyFullHDStarted = 0;
-  const largeLimit = 8;
+  let dispatched = 0;
+  const videoCandidate = stream => stream.cachedDebridVideo;
+  const audioCandidate = stream => stream.preferredAudio || stream.strongPortuguese;
+  const premiumRelease = stream => /\b(?:remux|blu[. _-]?ray|web[. _-]?dl)\b/i.test(stream.release);
+  const videoProbeOrder = (a, b) => Number(b.ptBrGroup) - Number(a.ptBrGroup) ||
+    Number(!!b.strongPortuguese) - Number(!!a.strongPortuguese) ||
+    cardHdr({ video: { source: b, track: {} } }) - cardHdr({ video: { source: a, track: {} } }) ||
+    Number(premiumRelease(b)) - Number(premiumRelease(a)) || b.size - a.size;
+  const audioProbeOrder = (a, b) => Number(!!b.strongPortuguese) - Number(!!a.strongPortuguese) ||
+    Number(b.audioDonor) - Number(a.audioDonor);
   await new Promise(resolve => {
     const finish = () => { settled = true; resolve(); };
-    deadline.addEventListener('abort', () => {
-      if (!early) { finish(); return; }
-      drainingHeavy = true;
-      pump();
-    }, { once: true });
+    deadline.addEventListener('abort', finish, { once: true });
     function pump() {
       if (settled) return;
-      const direct = queues.filter(queue => queue.role !== 'proxy');
-      const awaitingLibrary = queues.some(queue => queue.role === 'proxy' && !queue.loaded);
-      const largeBatchLimit = awaitingLibrary ? largeLimit - 2 : largeLimit;
-      const budgetAvailable = (stream, limit) => heavyFullHD(stream)
-        ? heavyFullHDStarted < largeLimit : stream.audioReserve || !isLarge(stream) || largeStarted < limit;
-      for (const queue of queues) queue.pending = queue.pending.filter(stream => !isQuarantined(stream.url) &&
-        !/\b(sample|trailer|teaser|preview|clip)\b/i.test(stream.release || stream.label || '') &&
-        (!drainingHeavy || heavyFullHD(stream)) &&
-        (!queue.probed || budgetAvailable(stream, largeLimit)));
-      const available = direct.some(queue => queue.pending.some(stream => !stream.audioReserve) || !queue.loaded) ? direct : queues;
-      const primary = queues.flatMap(queue => queue.pending.filter(stream => !stream.audioReserve));
-      const reserveAllowed = primary.length > 0 || verified.some(source => source.cachedDebridVideo) || upstreamCount === queues.length;
-      const candidates = queues.flatMap(queue => queue.pending
-        .filter(stream => !isQuarantined(stream.url) && (stream.audioReserve ? reserveAllowed : (!queue.probed || available.includes(queue) || stream.cachePriority || heavyVideo(stream) || heavyFullHD(stream))))
-        .map(stream => ({ queue, stream })));
-      const readyCandidates = candidates.filter(({ stream }) => budgetAvailable(stream, largeBatchLimit));
-      const priority = readyCandidates.filter(({ stream }) => stream.cachePriority)
-        .sort((a, b) => b.stream.cachePriority - a.stream.cachePriority ||
-          b.stream.resolutionHint - a.stream.resolutionHint ||
-          (a.stream.resolutionHint === 2160 ? colorPreference(b.stream.release) - colorPreference(a.stream.release) : 0) ||
-          b.stream.size - a.stream.size);
-      const library = priority.filter(({ stream }) => stream.libraryPriority);
-      const heavyCandidates = readyCandidates.filter(({ stream }) => heavyVideo(stream));
-      if (!candidates.length || (!readyCandidates.length && !active && upstreamCount === settings.addons.length)) {
-        if (!active && upstreamCount === settings.addons.length) finish();
-        return;
-      }
-      const audio = readyCandidates.find(({ stream }) => stream.preferredAudio);
-      const video = heavyCandidates.find(({ stream }) => stream !== audio?.stream) ||
-        readyCandidates.find(({ stream }) => stream.preferredVideo && stream !== audio?.stream);
-      const awaitingAudio = !audio && direct.some(queue => !queue.loaded && ['audio', 'fenix', 'torrentio'].includes(queue.role));
-      const awaitingVideo = !video && direct.some(queue => !queue.loaded && ['video', 'comet', 'torrentio'].includes(queue.role));
-      const direct4K = readyCandidates.find(({ stream }) => stream.directVideo && stream.resolutionHint === 2160);
-      const fullHD = readyCandidates.find(({ stream }) => heavyFullHD(stream)) ||
-        readyCandidates.find(({ stream }) => stream.resolutionHint === 1080);
-      const fastFullHD = drainingHeavy ? undefined : readyCandidates.find(({ stream }) =>
-        stream.resolutionHint === 1080 && !isLarge(stream));
-      const cachedAudio = readyCandidates.filter(({ stream }) => stream.preferredAudio && !stream.audioReserve);
-      const reserveAudio = readyCandidates.find(({ stream }) => stream.audioReserve);
-      const uncheckedSource = candidates.find(({ queue, stream }) => !queue.probed && stream.preferredAudio) ||
-        candidates.find(({ queue }) => !queue.probed);
-      const ordered = new Set([uncheckedSource, reserveAudio, cachedAudio[0] || direct4K, ...cachedAudio, ...library, ...priority, audio, fastFullHD, direct4K, fullHD, video, ...heavyCandidates, ...readyCandidates]
-        .filter(Boolean));
-      const batch = [];
-      // Lote reduzido so na primeira sonda: manter 1 vaga enquanto um addon carrega
-      // serializava todas as sondagens e o prazo vencia sem nenhum par.
-      const slots = (awaitingAudio || awaitingVideo) && !active && !verified.length ? 1 : probeBatchSize;
-      const room = slots - active;
-      if (room <= 0) return;
-      for (const candidate of ordered) {
-        if (batch.length >= room) break;
-        if (!budgetAvailable(candidate.stream, largeBatchLimit) && candidate.queue.probed) continue;
-        candidate.queue.probed = true;
-        if (heavyFullHD(candidate.stream)) heavyFullHDStarted++;
-        else if (!candidate.stream.audioReserve && isLarge(candidate.stream)) largeStarted++;
-        batch.push(candidate);
-      }
-      const pendingLibrary = new Set(batch.map(({ stream }) => stream).filter(stream => stream.libraryPriority));
-      const pendingHeavy = new Set(batch.map(({ stream }) => stream).filter(heavyFullHD));
-      const pendingPreferred = new Set(batch.map(({ stream }) => stream).filter(stream =>
-        stream.resolutionHint === 1080 || (stream.directVideo && stream.resolutionHint === 2160)));
-      const pending4K = new Set(batch.map(({ stream }) => stream).filter(stream => stream.resolutionHint === 2160));
-      for (const { queue, stream } of batch) {
+      for (const queue of queues) queue.pending = queue.pending.filter(stream =>
+        !isQuarantined(stream.url) &&
+        !/\b(sample|trailer|teaser|preview|clip)\b/i.test(stream.release || stream.label || ''));
+      while (active < probeBatchSize) {
+        const available = queues.filter(queue => queue.pending.length)
+          .sort((a, b) => a.attempts - b.attempts);
+        if (!available.length) {
+          if (!active && upstreamCount === queues.length) finish();
+          return;
+        }
+        const preferAudio = dispatched % 3 === 1;
+        const preferred = preferAudio ? audioCandidate : videoCandidate;
+        const queue = available.find(candidate => candidate.attempts === available[0].attempts &&
+          candidate.pending.some(preferred)) || available[0];
+        const choices = queue.pending.filter(preferred);
+        const stream = preferAudio && choices.length ? choices.slice().sort(audioProbeOrder)[0] :
+          choices[0] || queue.pending[0];
         queue.pending.splice(queue.pending.indexOf(stream), 1);
+        queue.attempts++;
+        dispatched++;
         active++;
         probe(stream, controller.signal, 10000)
           .then(result => {
@@ -1446,10 +1404,6 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
           })
           .finally(() => {
             active--;
-            pending4K.delete(stream);
-            pendingHeavy.delete(stream);
-            pendingLibrary.delete(stream);
-            pendingPreferred.delete(stream);
             if (settled) return;
             if (early) {
               const pairs = rank(verified, settings.language, type, officialTitle, id);
@@ -1539,11 +1493,11 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
             return Number(stream.preferredAudio);
           };
           const audioFirst = (a, b) => audioHint(b) - audioHint(a);
-          // Como no upstream, enfileira todos os candidatos (mix 4K/1080 + audios);
-          // o scheduler local continua limitando lote/prazo e dando prioridade aos
-          // candidatos preferidos, mas nao descarta addons inteiros pela cota.
-          const videos = batch.filter(stream => stream.cachedDebridVideo);
-          const audios = batch.filter(stream => stream.preferredAudio || stream.strongPortuguese).sort(audioFirst);
+          // Igual ao upstream do darkk: ordena videos por prioridade (PT-BR, HDR,
+          // premium, tamanho), intercala 4K/1080 com mixResolutions e poe os audios
+          // no fim; o pump faz round-robin por addon e alterna audio/video.
+          const videos = batch.filter(videoCandidate).sort(videoProbeOrder);
+          const audios = batch.filter(audioCandidate).sort(audioProbeOrder);
           const ordered = [...new Set([...mixResolutions(videos), ...videos, ...audios].filter(Boolean))];
           queue.pending = settings.candidateQuota ? ordered.slice(0, settings.candidateQuota) : ordered;
           console.log('[addon] %s [%s] HTTP 200: %d resultados, %d URLs novas, %d selecionadas, %d ms',
