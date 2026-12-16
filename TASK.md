@@ -1,5 +1,5 @@
 # TASK: Melhorar busca/resultados de fontes (port seletivo do upstream darkk2493)
-> Created: 2026-12-15 | Updated: 2026-12-16 00:45
+> Created: 2026-12-15 | Updated: 2026-12-16 00:55
 
 ## Goal
 Comparar `wendziin/StreamMuxdroid` com `darkk2493/MeuStreamMux-Android`, diagnosticar o que faz o
@@ -69,6 +69,7 @@ o addon de áudio Sessao-Fechada CineBiel.
 - [x] Enfileirar todos os candidatos por addon como o upstream (fila completa + mix 4K/1080 + audios; largeLimit 8)
 - [x] Buildar APK final no Actions e baixar para armazenamento interno
 - [x] Portar o agendamento de sondagens do darkk (mixResolutions 4K/1080 + round-robin por addon) e gerar APK mix-4k-1080
+- [x] Validar APK mix-4k-1080 no aparelho (usuário confirmou "deu tudo certo" com log dos 12 addons)
 
 ## Log
 ### 2026-12-15
@@ -132,8 +133,9 @@ o addon de áudio Sessao-Fechada CineBiel.
 - Simulação com streams reais do `tt4593060` (Torrentio 4k=4/1080=2, Comet 4k=3/1080=3, Meteor 4k=4/1080=11, StremThru 4k=8/1080=19, Plavio 4k=1/1080=3, MediaFusion 4k=3/1080=0): primeiras 28 sondagens = 17 de 4K, 11 de 1080; o primeiro 1080 entra na 7ª sondagem.
 - `gh workflow run build-apk.yml -f architecture=universal -f distribution=preview` → run `49701837865`, headSha `8099ce2`; `gh run watch 49701837865 --exit-status` → `WATCH_EXIT:0`, `conclusion: success`, `Assemble and verify APK` OK.
 - APK baixado (`150162068` bytes, sha256 `981fcf8409c7f67bd8194052400ff6b290afd9512291be88a7d11f753972aed2`) e copiado para `~/storage/downloads/MeuStreamMux-v1.2.0-universal-preview-mix-4k-1080.apk` (144M) + `.sha256`; `sha256sum` idêntico ao artifact, exit 0.
+- Teste no aparelho do APK `mix-4k-1080` (relato do usuário: "otimo testei o apk novo e deu tudo certo"; log colado): `[fontes]` mostra os 12 addons com papéis corretos (torrentio/comet/meteor/stremthru/plavio/mediafusion=video; fenix/frost/bestcine/brasilrd/cinetorrent/cinebiel=audio); `[addon]` retorna HTTP 200 de todos ([torrentio 8 res/6 sel, comet 10/10, meteor 20/19, stremthru 35/35, mediafusion 3/2, plavio 7/7, fenix 10/10, frost 8/8, brasilrd 5/5, bestcine 21/18, cinebiel 1/1, cinetorrent 0/0]); sondagens detectam durações corretas (6308.7s, 7301.7s p/ versão estendida, 7299.1s Plavio) em todos os addons; `[stream] movie/tt4593060 HTTP 200 em 16522 ms`; `rank-diag` intermediário (`videos=1 audios=4 -> 0 pares`) ocorreu durante a sondagem e não impediu a resposta final com pares. Exit code indisponível (log de UI Android).
 ## Unverified / Pending
-- Execução real no aparelho com os 12 addons (incluindo CineBiel) não testada localmente — verificar no APK gerado.
+- Execução real no aparelho com os 12 addons (incluindo CineBiel): validada em 2026-12-16 pelo teste do usuário no APK mix-4k-1080 (relato + log), sem contagem exata de cartões 4K/1080 no log colado.
 - CineTorrent retorna apenas `infoHash` sem URL / vazio para alguns títulos (limitação do addon; não há player torrent no app).
 - Bestcine P2P retorna streams sem `url` (limitação do addon).
 - Sem SDK/Gradle local; build feito via GitHub Actions.
@@ -158,4 +160,4 @@ rodada de compatibilidade com os 12 addons do painel: parser corrigido (aceitaç
 cota mínima por addon, episódio `T01·E01`/`T01 EP01`/pacote com `s1e1`), CineBiel adicionado como
 fonte `audio` no painel (`HTTP 200`, 12/12 fontes) e validado localmente com `node --check` +
 `6/6` testes + `42/42` checks com streams reais. Player, sincronia de áudio, buffer e scheduler de
-sondagem locais preservados. Build desta rodada concluído e verificado no Actions: run `49689702551` success (2m16s), APK copiado para `/storage/emulated/0/Download/MeuStreamMux-v1.2.0-universal-preview-compat-addons.apk` (144M, SHA-256 `10dcc5cf720c6eea00999e60054bdc5f5e71d8ac2c3615c0ce4263948fa0b271`). Em 2026-12-16 (pós-teste no aparelho): corrigida rejeição indevida de edição regional no `rank()` (filme tt4593060 voltou a poder parear vídeo/áudio de mesma duração) e o formato do `[rank-diag]`; validado com `node --check`, `6/6` testes de busca e `6/6` testes de edição. Builds v2 (`49693678583`) e final (`49696886404`) success; APK final `MeuStreamMux-v1.2.0-universal-preview-resultados-completos.apk` copiado para Download (144M, SHA-256 `11b3320d4a5a18fbb4bf0b6d5670c1b1d6591b1bb0ef7f7ab6f8fb49ce25c22f`). Fila completa de candidatos e resposta antecipada alinhadas ao darkk; validado com `node --check`, `6/6` testes de busca e `6/6` de edição. Em 2026-12-16 (pós-log de só 4K): diagnóstico confirmado no repo do darkk e pump portado em `8099ce2`; build `49701837865` success e APK `MeuStreamMux-v1.2.0-universal-preview-mix-4k-1080.apk` copiado para Download (144M, SHA-256 `981fcf8409c7f67bd8194052400ff6b290afd9512291be88a7d11f753972aed2`). Falta validar no aparelho.
+sondagem locais preservados. Build desta rodada concluído e verificado no Actions: run `49689702551` success (2m16s), APK copiado para `/storage/emulated/0/Download/MeuStreamMux-v1.2.0-universal-preview-compat-addons.apk` (144M, SHA-256 `10dcc5cf720c6eea00999e60054bdc5f5e71d8ac2c3615c0ce4263948fa0b271`). Em 2026-12-16 (pós-teste no aparelho): corrigida rejeição indevida de edição regional no `rank()` (filme tt4593060 voltou a poder parear vídeo/áudio de mesma duração) e o formato do `[rank-diag]`; validado com `node --check`, `6/6` testes de busca e `6/6` testes de edição. Builds v2 (`49693678583`) e final (`49696886404`) success; APK final `MeuStreamMux-v1.2.0-universal-preview-resultados-completos.apk` copiado para Download (144M, SHA-256 `11b3320d4a5a18fbb4bf0b6d5670c1b1d6591b1bb0ef7f7ab6f8fb49ce25c22f`). Fila completa de candidatos e resposta antecipada alinhadas ao darkk; validado com `node --check`, `6/6` testes de busca e `6/6` de edição. Em 2026-12-16 (pós-log de só 4K): diagnóstico confirmado no repo do darkk e pump portado em `8099ce2`; build `49701837865` success e APK `MeuStreamMux-v1.2.0-universal-preview-mix-4k-1080.apk` copiado para Download (144M, SHA-256 `981fcf8409c7f67bd8194052400ff6b290afd9512291be88a7d11f753972aed2`). Validado no aparelho pelo usuário em 2026-12-16 ("deu tudo certo") com log dos 12 addons respondendo e `HTTP 200 em 16522 ms` para `tt4593060`. Tarefa concluída.
